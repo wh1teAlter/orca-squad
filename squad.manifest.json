@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "orca-squad",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Portable Orca multi-role engineering squad (1 Coordinator + 5 Specialists) with shared orchestration skills and multi-engine runtime config verification.",
   "orcaMinVersion": "1.4.0",
   "skills": [

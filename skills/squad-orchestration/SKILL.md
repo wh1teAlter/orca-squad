@@ -34,6 +34,6 @@ description: 固定角色小队协作与分批交付规范。用于需求澄清�
 
 ## 按需参考
 
-- [岗位分工与路由](references/roles-and-routing.md)：角色边界、专职优先/续接/Worker 补位、Orca 原生交接与回报。
-- [质量门禁与现场保护](references/gates-and-safety.md)：本地任务目录（黑板）、不降 effort 的上下文预算守则、工作区保护、基线冻结、Review/QA 统一口径与熔断。
-- [运行配置核验](references/runtime-check.md)：四项配置一致性策略、Orca 原生核验与多引擎只读检查脚本。
+- [岗位分工与路由](references/roles-and-routing.md)：角色边界、热续接与 45m 切会话、专职优先/跨平台直连/群聊双轨与 Worker 补位。
+- [质量门禁与现场保护](references/gates-and-safety.md)：本地任务目录（黑板）、上下文与验证成本守则、工作区保护、基线冻结、Review/QA 统一口径与熔断。
+- [运行配置核验](references/runtime-check.md)：四项配置一致性与轻量降 `effort` 边界、Orca 原生核验与多引擎只读检查脚本。
