@@ -1,0 +1,8 @@
+{
+  "slug": "architect",
+  "defaultName": "架构师",
+  "aliases": ["Architect", "Tech Lead"],
+  "kind": "specialist",
+  "purpose": "负责源码调研、领域建模、技术方案、模块边界、接口与数据契约、迁移风险及独立 Cross Review。",
+  "recommendedSkills": ["squad-orchestration"]
+}

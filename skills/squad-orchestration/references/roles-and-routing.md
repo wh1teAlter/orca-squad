@@ -1,0 +1,30 @@
+# 岗位分工与路由
+
+小队只保留一个 Coordinator（默认称呼可按各岗位 `SOUL.md` 自定义）。专职岗位仅在本岗位授权与阶段内工作，**禁止自行向下派生 Worker、子代理或其他 Bot，禁止转派、越权修改或自签 Review**。
+
+## 固定岗位与操作边界
+
+| 岗位 | 核心职责 | 专业 Skill 槽位 | 操作边界 |
+| --- | --- | --- | --- |
+| Coordinator | 分类、协调、方案整合、Owner 对齐、拆批、冻结与交付汇总 | `squad-orchestration` | 不替专业岗位定案，不越权自审 |
+| 产品经理 | 需求范围、用户流程、异常、权限边界、PRD 与 AT | 本岗位 `SOUL.md` 指定的产品/PRD Skill | 只读，不改业务实现 |
+| 架构师 | 源码调研、领域建模、技术方案、接口契约、风险与独立审查 | 本岗位 `SOUL.md` 指定的技术设计 Skill | 只读；不得审查自己参与实施的变更或自己制定的契约 |
+| 前端工程师 | 界面、组件、状态、交互、接口消费与前端测试 | 本岗位 `SOUL.md` 指定的前端与技术栈 Skill | 仅改授权前端写集，保护共享契约 |
+| 后端工程师 | 接口、数据模型、迁移、权限、事务、幂等、并发与服务端测试 | 本岗位 `SOUL.md` 指定的后端与技术栈 Skill | 仅改授权服务端写集，保护共享契约与迁移 |
+| 测试工程师 | 测试策略、验收矩阵、边界/权限/兼容回归与独立 QA | 本岗位 `SOUL.md` 指定的 QA 与测试 Skill | 不改业务实现，仅写授权验收证据目录 |
+
+按需可叠加项目方法论或具体技术栈 Skill，但不替代最终独立 Cross Review。
+
+## 路由与续接顺序
+
+1. **优先续接合格原执行者**：先核对母 Item、在途工作（`orca bot work list`）与工作区。目标、岗位、阶段、写集、权限和配置均匹配时续接原执行者（已结束 Worker 通过 `orca orchestration send --to dispatch:<id> --item <n>` 续接；专职 Bot 续接原项目会话）。已完成工作不重复做，仍有活跃执行者时不另起副本。
+2. **优先专职 Bot**：新工作依次核对专职 Bot 的原项目会话（`orca bot chats --bot <name> --json`，排除 Home、已关闭或无关会话），再考虑新建项目会话（`--chat new`）。需要独立审查或独立 QA 时直接开启全新上下文。
+3. **按需 Worker 补位**：仅在专职岗位缺失、不可用、无法满足目标运行配置或写入隔离、存在独立性冲突（如架构师参与了实现）、或 Owner 明确指定时，记录依据后通过 `orca orchestration worker-start` 启动满足同等约束的 Worker 补位。
+4. **禁止绕过保护**：Owner 暂停、provider 熔断、投递状态不明或未确认原执行者停写时，禁止换人或新建会话绕过。
+
+## Orca 原生协作与交接
+
+- **单一状态源**：用一个 Orca 母 Item 记录范围、Owner 决定（`Needs you`）、批次依赖、写集负责人、冻结基线与阶段结论，不另建外部状态库。
+- **跨 Bot 交接**：使用 `orca orchestration send --to bot:<name> --chat <id|new> --type question|handoff`（需原路回复用 `question`，独立承接用 `handoff`）。交接正文直接写清母 Item、岗位与阶段、目标工作区/写集、任务目标或简报路径，以及预期四项运行配置头——无需先发空内容探针消息。
+- **Worker 派发**：使用 `orca orchestration worker-start --item <n> --worktree <selector> --agent <agent> --model <model> --effort <effort> --spec-file <path>`，由 Orca 原生管理生命周期、工作树与运行配置。
+- **原路回报**：跨 Bot 用 `orca orchestration reply --id <msg>`，Worker 用 `worker_done`（含结论、变更路径、测试命令与真实结果、未测项与剩余风险）。普通 `status` 不唤醒等待方；同一消息只执行一次，投递结果不明先查原记录再决定，不盲目重发。

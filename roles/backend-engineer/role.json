@@ -1,0 +1,8 @@
+{
+  "slug": "backend-engineer",
+  "defaultName": "后端工程师",
+  "aliases": ["Backend Engineer", "BE"],
+  "kind": "specialist",
+  "purpose": "负责服务端接口、数据模型、迁移门禁、权限隔离、事务、并发、幂等与服务端测试。",
+  "recommendedSkills": ["squad-orchestration"]
+}

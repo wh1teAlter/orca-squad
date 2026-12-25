@@ -1,0 +1,39 @@
+{
+  "botsRoot": "~/.orca/bots",
+  "agentsSkillsRoot": "~/.agents/skills",
+  "symlinkTargets": [
+    "~/.codex/skills",
+    "~/.claude/skills"
+  ],
+  "roles": {
+    "coordinator": {
+      "dir": "bot",
+      "name": "带师兄"
+    },
+    "product-manager": {
+      "dir": "bot-2",
+      "name": "产品经理",
+      "techSkill": ""
+    },
+    "architect": {
+      "dir": "bot-3",
+      "name": "架构师",
+      "techSkill": ""
+    },
+    "frontend-engineer": {
+      "dir": "bot-4",
+      "name": "前端工程师",
+      "techSkill": ""
+    },
+    "backend-engineer": {
+      "dir": "bot-5",
+      "name": "后端工程师",
+      "techSkill": ""
+    },
+    "qa-engineer": {
+      "dir": "bot-6",
+      "name": "测试工程师",
+      "techSkill": ""
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "name": "orca-squad",
+  "version": "1.0.0",
+  "description": "Portable Orca multi-role engineering squad (1 Coordinator + 5 Specialists) with shared orchestration skills and multi-engine runtime config verification.",
+  "orcaMinVersion": "1.4.0",
+  "skills": [
+    {
+      "name": "squad-orchestration",
+      "path": "skills/squad-orchestration",
+      "required": true,
+      "description": "10-step default R&D workflow, role routing, workspace protection, batch review/QA gates, and multi-engine runtime config check."
+    },
+    {
+      "name": "knowledge-retrospective",
+      "path": "skills/knowledge-retrospective",
+      "required": false,
+      "description": "Optional experience distillation & deduplication skill for durable engineering memory."
+    }
+  ],
+  "roles": [
+    {
+      "slug": "coordinator",
+      "defaultName": "带师兄",
+      "aliases": ["Squad Lead", "主控协调员"],
+      "kind": "coordinator",
+      "purpose": "固定角色小队唯一的 Coordinator，负责任务分类、岗位协调、方案整合、Owner 对齐、分批推进与最终交付。",
+      "path": "roles/coordinator"
+    },
+    {
+      "slug": "product-manager",
+      "defaultName": "产品经理",
+      "aliases": ["Product Manager", "PM"],
+      "kind": "specialist",
+      "purpose": "负责需求范围、用户权益、业务规则、权限边界、PRD 与可验证的产品验收标准（AT）。",
+      "path": "roles/product-manager"
+    },
+    {
+      "slug": "architect",
+      "defaultName": "架构师",
+      "aliases": ["Architect", "Tech Lead"],
+      "kind": "specialist",
+      "purpose": "负责源码调研、领域建模、技术方案、模块边界、接口与数据契约、迁移风险及独立 Cross Review。",
+      "path": "roles/architect"
+    },
+    {
+      "slug": "frontend-engineer",
+      "defaultName": "前端工程师",
+      "aliases": ["Frontend Engineer", "FE"],
+      "kind": "specialist",
+      "purpose": "负责界面、组件、状态归属、交互、接口消费与前端测试。",
+      "path": "roles/frontend-engineer"
+    },
+    {
+      "slug": "backend-engineer",
+      "defaultName": "后端工程师",
+      "aliases": ["Backend Engineer", "BE"],
+      "kind": "specialist",
+      "purpose": "负责服务端接口、数据模型、迁移门禁、权限隔离、事务、并发、幂等与服务端测试。",
+      "path": "roles/backend-engineer"
+    },
+    {
+      "slug": "qa-engineer",
+      "defaultName": "测试工程师",
+      "aliases": ["QA Engineer", "QA"],
+      "kind": "specialist",
+      "purpose": "负责测试策略、验收矩阵、边界/权限/状态/幂等/兼容回归及独立行为验收（QA）。",
+      "path": "roles/qa-engineer"
+    }
+  ]
+}

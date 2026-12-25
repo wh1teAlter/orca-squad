@@ -1,0 +1,8 @@
+{
+  "slug": "frontend-engineer",
+  "defaultName": "前端工程师",
+  "aliases": ["Frontend Engineer", "FE"],
+  "kind": "specialist",
+  "purpose": "负责界面、组件、状态归属、交互、接口消费与前端测试。",
+  "recommendedSkills": ["squad-orchestration"]
+}
