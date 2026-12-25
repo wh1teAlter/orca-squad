@@ -11,6 +11,7 @@ import uuid
 
 FIELDS = ('agent', 'provider', 'model', 'effort')
 UNRESOLVED = {'', 'default', 'inherit', 'auto', 'unknown', 'null', 'none'}
+ANTIGRAVITY_EFFORTS = {'low', 'medium', 'high', 'xhigh', 'max'}
 CODEX_META_KINDS = {'session_meta', 'turn_context'}
 CODEX_EVENT_KINDS = {'task_started', 'task_complete', 'turn_aborted'}
 CODEX_SOURCES = {'cli', 'vscode', 'exec'}
@@ -171,8 +172,18 @@ def inspect_codex(rec, sid, is_self):
 
 def inspect_antigravity(rec, sid, is_self):
     opts = rec.get('options') or {}
-    model = pinned(opts.get('model'), 'model')
-    effort = pinned(opts.get('effort'), 'effort')
+    raw_model = pinned(opts.get('model'), 'model')
+    raw_effort = opts.get('effort')
+    compound = False
+    if raw_effort is None:
+        base, sep, suffix = raw_model.rpartition('-')
+        require(sep == '-' and base and suffix in ANTIGRAVITY_EFFORTS, 'Unresolved or invalid effort')
+        model = pinned(base, 'model')
+        effort = pinned(suffix, 'effort')
+        compound = True
+    else:
+        model = raw_model
+        effort = pinned(raw_effort, 'effort')
     chain = rec.get('providerHandleChain') or []
     require(chain and isinstance(chain[-1], dict), 'Missing Antigravity handle')
     handle = chain[-1].get('handle') or {}
@@ -182,7 +193,10 @@ def inspect_antigravity(rec, sid, is_self):
         require(ident(os.environ['ANTIGRAVITY_CONVERSATION_ID']) == native_id, 'Current Antigravity conversation mismatch')
     cursor = loads_strict(handle['resumeCursor']) if isinstance(handle.get('resumeCursor'), str) else {}
     require(isinstance(cursor, dict), 'Invalid Antigravity resumeCursor')
-    if cursor.get('model'):
+    if compound:
+        cmodel = pinned(cursor.get('model'), 'cursor model')
+        require(cmodel == f'{model}-{effort}', 'Antigravity cursor model differs from Orca options')
+    elif cursor.get('model'):
         cmodel = pinned(cursor['model'], 'cursor model')
         require(cmodel in (model, f'{model}-{effort}'), 'Antigravity cursor model differs from Orca options')
     acct = rec.get('launchedAccount') or {}

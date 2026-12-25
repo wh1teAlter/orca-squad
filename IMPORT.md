@@ -20,13 +20,13 @@ orca skills installed
 展示检查结果，并确认以下 3 项（给出合理默认推荐）：
 
 1. **Coordinator 称呼**：默认沿用 `带师兄`，或替换为用户的自定义名称（如 `Squad Lead`）。
-2. **各岗位运行引擎与默认模型**：完全尊重用户本机已安装引擎（`orca agent installed`），不套用仓库作者的环境偏好。如果用户选择混编引擎（例如 Coordinator 与 PM 用 Antigravity，研发与测试用 Codex），提醒用户按岗显式定配并在派发前核验。
+2. **各岗位运行引擎与默认模型**：完全尊重用户本机已安装引擎（`orca agent installed`），不套用仓库作者的环境偏好。若主会话与专职 Bot 默认引擎不同，Coordinator 可直接在专职 Bot 目录按需拉起同平台会话（不改 `bot.json`）；若用户显式选择按岗混编引擎，则按显式目标四项核验。
 3. **已有同名 Bot 处理方式**：若 `orca bot list` 已存在同名或同职责 Bot，确认是“自动备份原 `SOUL.md` / `memory/engineering-principles.md` 后更新”还是“跳过该 Bot”。
 
 ## 3. 出具导入计划并等待确认
 
 向用户输出一份简明清单，包含：
-- 将安装到 `~/.agents/skills/` 的全局 Skill（`squad-orchestration`、`knowledge-retrospective`）及按已安装引擎同步的软链目录（`~/.codex/skills/`、`~/.claude/skills/`）；
+- 将安装到 `~/.agents/skills/` 的全局 Skill（`squad-orchestration`、`knowledge-retrospective`）及按已安装引擎按需同步的软链目录（例如 `~/.claude/skills/`）；
 - 将通过 `orca bot create --offer` 提议新建的 Bot 列表，以及将更新的既有 Bot 列表；
 - **明确列出绝对不会触碰的范围**：所有 `bot.json`、系统自动生成的 `AGENTS.md`/`CLAUDE.md`、已有账号/默认模型/认证信息、已有 `MEMORY.md` 个人事实、仓库领域记忆、`memory/archive/` 与 `memory/journal/`。
 
@@ -37,7 +37,7 @@ orca skills installed
 1. **备份受管原件**：对所有将被更新的既有 `SOUL.md` 和 `memory/engineering-principles.md` 做时间戳备份（存放在本地临时/工作产物目录，不污染业务仓库）。
 2. **安装唯一共享 Skill**：
    - 将本仓库 `skills/squad-orchestration` 与 `skills/knowledge-retrospective` 复制到 `~/.agents/skills/`（保证脚本 `runtime_inspect.py` 有可执行权限 `0755`）。
-   - 若本机存在 `~/.codex/skills/` 或 `~/.claude/skills/`，创建指向 `~/.agents/skills/<name>` 的软链（不复制物理副本）。
+   - 若本机存在 `~/.claude/skills/`，创建指向 `~/.agents/skills/<name>` 的软链（不复制物理副本；Antigravity 与新版 Codex 原生读取 `~/.agents/skills/`）。
    - 验证 `orca skills installed` 中每个 Skill 仅出现一次、无重名冲突。
 3. **创建缺失 Bot**：
    - 对用户本机尚未存在的角色，使用 Orca 原生命令逐个发卡创建：

@@ -21,8 +21,8 @@
 
 - **Worker 路径**：发起方在 `orca orchestration worker-start` 中显式传入 `--agent`、`--model`、`--effort`。优先以 `orca orchestration worker-show --dispatch <id> --json --full` 返回的 `startOptions.launch.effective` 与 `startOptions.runtime` 作为原生主证据；Codex 需确认 `model_provider` 时用下方脚本补证。
 - **专职 Bot 路径**：
-  - 发起前：可用 `inspect` 读取自身当前回合四项，必要时用 `inspect --session <chat_uuid>` 预检已有项目会话，避免无效投递。
-  - 交接消息：在交接正文开头写明目标四项配置（`expected: agent / provider / model / effort`）。
+  - 发起前：可用 `inspect` 读取自身当前回合四项，必要时用 `inspect --session <chat_uuid>` 预检已有项目会话，避免无效投递。若目标专职 Bot 默认引擎与预期四项不一致，按[岗位分工与路由](roles-and-routing.md)通过 `orca agent launch --agent <agent> --worktree folder:<bot-folder-id> --surface chat` 在该专职 Bot 目录拉起目标平台新会话（不改对方 `bot.json`），再 `orchestration send --chat <sessionId>` 下发交接。
+  - 交接消息：在交接正文开头写明目标四项配置（`expected: agent / provider / model / effort`）。注意 Antigravity 经 `agent launch` 需传复合 `--model <model>-<effort>`（不传 `--effort`），`runtime_inspect.py` 会自动将其归一化为规范 `model` + `effort` 并与 `resumeCursor.model` 严格交叉校验。
   - 接收方首回合：执行业务前先运行 `check` 核验当前回合；仅退出码 `0` 且输出 `MATCH` 时执行任务，并在回报中附简短实际配置摘要。
 
 ## 本地只读脚本用法

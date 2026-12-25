@@ -2,7 +2,6 @@
   "botsRoot": "~/.orca/bots",
   "agentsSkillsRoot": "~/.agents/skills",
   "symlinkTargets": [
-    "~/.codex/skills",
     "~/.claude/skills"
   ],
   "roles": {

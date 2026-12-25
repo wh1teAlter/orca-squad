@@ -2,6 +2,15 @@
 
 All notable changes to `orca-squad` will be documented in this file.
 
+## [1.2.0] - 2026-12-25
+
+### Added
+- Cross-platform specialist Bot routing in `roles-and-routing.md`, `runtime-check.md`, and `roles/coordinator/SOUL.md`: when a specialist Bot's default engine differs from the active target runtime, Coordinators launch a matching-engine chat inside the Bot's own `folder:<id>` workspace (`orca agent launch --worktree folder:<id> --surface chat`) and send structured mail via `orca orchestration send --to bot:<name> --chat <id>`, preserving full `SOUL.md`/`MEMORY.md` identity without altering `bot.json` or falling back unnecessarily to generic Workers.
+- Compound `<model>-<effort>` normalization and strict `resumeCursor.model` cross-check in `runtime_inspect.py` for Antigravity chats created via `orca agent launch`, plus offline unit tests in `tests/test_runtime_inspect.py`.
+
+### Changed
+- Narrowed default `symlinkTargets` in `local.mapping.example.json` to `["~/.claude/skills"]` since Antigravity and Codex natively discover `~/.agents/skills/`.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added

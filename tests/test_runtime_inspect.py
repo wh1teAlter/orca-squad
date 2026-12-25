@@ -71,14 +71,18 @@ class RuntimeInspectTests(unittest.TestCase):
         return sid, thread, turn
 
     def make_antigravity(self, sid=None, model='gemini-model-a', effort='xhigh', auth='agy-login',
-                         cursor_model=None, state='open', host='local'):
+                         cursor_model=None, state='open', host='local', omit_effort=False, include_cursor_model=True):
         sid = sid or uid()
         native = uid()
-        cursor = json.dumps(dict(v=1, auth=auth, model=cursor_model or f'{model}-{effort}', mcp=[]))
+        cursor_obj = dict(v=1, auth=auth, mcp=[])
+        if include_cursor_model:
+            cursor_obj['model'] = cursor_model if cursor_model is not None else (model if omit_effort else f'{model}-{effort}')
+        cursor = json.dumps(cursor_obj)
+        opts = dict(model=model) if omit_effort else dict(model=model, effort=effort)
         rec = dict(
             provider='antigravity',
             location=dict(executionHostId=host),
-            options=dict(model=model, effort=effort),
+            options=opts,
             launchedAccount=dict(accountId='auth:oauth-personal', route='unknown'),
             providerHandleChain=[dict(handle=dict(agent='antigravity', nativeId=native, resumeCursor=cursor))],
             lastTurn=dict(state=state),
@@ -195,6 +199,38 @@ class RuntimeInspectTests(unittest.TestCase):
         sid_drift, native_drift = self.make_antigravity(cursor_model='gemini-model-a-medium')
         with patch.dict(os.environ, {'ORCA_AGENT_SESSION_ID': sid_drift, 'ANTIGRAVITY_CONVERSATION_ID': native_drift}, clear=True):
             with self.assertRaisesRegex(MOD.Block, 'cursor model'):
+                MOD.inspect_session()
+
+    def test_antigravity_compound_agent_launch_and_guards(self):
+        sid, native = self.make_antigravity(model='gemini-model-a-xhigh', omit_effort=True)
+        with patch.dict(os.environ, {'ORCA_AGENT_SESSION_ID': sid, 'ANTIGRAVITY_CONVERSATION_ID': native}, clear=True):
+            res = MOD.check_session(dict(agent='antigravity', provider='agy-login', model='gemini-model-a', effort='xhigh'))
+            self.assertEqual(res['status'], 'MATCH')
+            self.assertEqual(res['actual']['model'], 'gemini-model-a')
+            self.assertEqual(res['actual']['effort'], 'xhigh')
+
+        sid_drift, native_drift = self.make_antigravity(
+            model='gemini-model-a-xhigh', omit_effort=True, cursor_model='gemini-model-a-high'
+        )
+        with patch.dict(os.environ, {'ORCA_AGENT_SESSION_ID': sid_drift, 'ANTIGRAVITY_CONVERSATION_ID': native_drift}, clear=True):
+            with self.assertRaisesRegex(MOD.Block, 'cursor model'):
+                MOD.inspect_session()
+
+        sid_nocursor, native_nocursor = self.make_antigravity(
+            model='gemini-model-a-xhigh', omit_effort=True, include_cursor_model=False
+        )
+        with patch.dict(os.environ, {'ORCA_AGENT_SESSION_ID': sid_nocursor, 'ANTIGRAVITY_CONVERSATION_ID': native_nocursor}, clear=True):
+            with self.assertRaisesRegex(MOD.Block, 'cursor model'):
+                MOD.inspect_session()
+
+        sid_bad_suffix, native_bad_suffix = self.make_antigravity(model='gemini-model-a', omit_effort=True)
+        with patch.dict(os.environ, {'ORCA_AGENT_SESSION_ID': sid_bad_suffix, 'ANTIGRAVITY_CONVERSATION_ID': native_bad_suffix}, clear=True):
+            with self.assertRaisesRegex(MOD.Block, 'effort'):
+                MOD.inspect_session()
+
+        sid_auto, native_auto = self.make_antigravity(model='gemini-model-a-xhigh', effort='auto')
+        with patch.dict(os.environ, {'ORCA_AGENT_SESSION_ID': sid_auto, 'ANTIGRAVITY_CONVERSATION_ID': native_auto}, clear=True):
+            with self.assertRaisesRegex(MOD.Block, 'effort'):
                 MOD.inspect_session()
 
     def test_claude_inspect_and_check(self):
