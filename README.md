@@ -89,4 +89,4 @@ node scripts/sync.mjs export
 
 ## 后续升级
 
-当仓库发布新版本（例如 `v1.3.0`）时，接收方只需 `git pull` 或再次把仓库链接与同一段导入 Prompt 发给 Agent，Agent 会对比差异、自动备份旧文件并增量更新受管的 Skill 与 `SOUL.md`，保留全部个人记忆与自定义配置。
+当仓库发布新版本（例如 `v1.3.1`）时，接收方只需 `git pull` 或再次把仓库链接与同一段导入 Prompt 发给 Agent，Agent 会对比差异、自动备份旧文件并增量更新受管的 Skill 与 `SOUL.md`，保留全部个人记忆与自定义配置。

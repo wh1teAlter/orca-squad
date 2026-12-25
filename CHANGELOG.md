@@ -2,6 +2,14 @@
 
 All notable changes to `orca-squad` will be documented in this file.
 
+## [1.3.1] - 2026-12-25
+
+### Changed
+- Added the single-source-of-truth **auto 1-round pure-bugfix & hard-stop gate** in `skills/squad-orchestration/references/gates-and-safety.md`: allows at most 1 automatic targeted fix round (`auto_bugfix_round: 0 → 1` tracked in `status.md` and the mother Item) for pure implementation/test bugs that do not alter approved plans, public contracts, permissions, migrations, or authorized write scope, followed by re-freeze and fresh-context independent Cross Review (plus same-baseline QA when triggered); hard-stops for Owner decision if round 1 is still non-`PASS`, or immediately at round 0 on `BLOCK`, plan/contract/scope changes, baseline drift, or Owner override.
+- Updated `skills/squad-orchestration/SKILL.md` (`## 非通过处理与停止铁律`) with a concise summary pointing to `references/gates-and-safety.md`.
+- Aligned `roles/coordinator/SOUL.md` boundary #2 with the 1-round pure-bugfix auto-remediation and hard-stop rule.
+- Bumped `squad.manifest.json` version from `1.3.0` to `1.3.1` (and updated the upgrade example tag in `README.md`).
+
 ## [1.3.0] - 2026-12-25
 
 ### Added
