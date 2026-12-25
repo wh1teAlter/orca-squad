@@ -2,6 +2,31 @@
 
 All notable changes to `orca-squad` will be documented in this file.
 
+## [1.3.0] - 2026-12-25
+
+### Added
+- Pure zero-dependency Node.js ESM (`.mjs`, Node 22.5+ / 24) implementations replacing all Python tooling:
+  - `skills/squad-orchestration/scripts/runtime_inspect.mjs` using built-in `node:sqlite` (`DatabaseSync(dbPath, { readOnly: true })`) with RFC 8259 strict duplicate-key JSON parsing, `codex`/`antigravity`/`claude` adapters, and clean JSON stdout.
+  - `scripts/sync.mjs` (preserving `diff`/`apply`/`export`, automatic backup, `techSkill` unrendering, executable bit preservation for `.mjs`, and non-destructive legacy `.py` notices).
+  - `scripts/check.mjs` (preserving hygiene, de-branding, manifest/link/SOUL-cap gates, plus obsolete `.py` file & stale-reference checks, invoking `node --test tests/runtime_inspect.test.mjs`).
+  - `tests/runtime_inspect.test.mjs` using native `node:test` + `node:assert/strict`.
+- `runtime_inspect.mjs` session inspection enhancements:
+  - Top-level `sessionIdent()` accepting both standard `<uuid>` and Orca shared group-chat `bot-group-member-<uuid>` IDs while keeping internal `threadId`/`nativeId`/`turn_id` strictly pure UUIDs.
+  - Read-only `idleSeconds` and `lastTurnAt` metadata (`0` when `active === true`; otherwise preferring `lastTurn.at` with `updatedAt` fallback; never reading conversation text or transcripts).
+  - Safe shared group-chat UI model-switch fallback for Antigravity when `options.model` is absent: requires explicit `options.effort` matching the `resumeCursor.model` compound suffix verbatim (blocks on silent downgrade, null/missing cursor, or non-group sessions).
+- Orchestration spec upgrades (single source of truth in `skills/squad-orchestration/references/`):
+  - Hot-resume vs fresh-session policy in `roles-and-routing.md`: mandatory fresh sessions at phase boundaries (PR/commit/merge, new batch, Cross Review/QA), 45-minute (`idleSeconds < 2700`) threshold for same-batch rework, and specialist exploration isolation.
+  - Shared group-chat dual-track routing in `roles-and-routing.md` (background `orchestration send --to bot:<name> --type question` without `--chat`, `@Bot` only for public replies, no cross-chat `--chat` from group chats, `worker-start` or non-group project chat for implementation/independent Review/QA, and `ORCA:ITEMS` mother-item reply flow).
+  - Coordinator lightweight explicit `effort=high` authorization in `runtime-check.md` (fresh Worker/chat only, strictly risk/determinism-based rather than file count, locked original `effort` for design/contracts/security/Review/high-risk QA, audit line + escalation circuit breaker).
+- Mandatory post-import `orca bot set` default pinning step for all 6 Bots in `IMPORT.md` to prevent Home Chat and shared group-chat silent downgrade.
+
+### Changed
+- Migrated `.github/workflows/check.yml` from Python 3.12 to `actions/setup-node@v4` (Node 24) running `node scripts/check.mjs`.
+- Aligned `gates-and-safety.md`, `SKILL.md`, `roles/coordinator/SOUL.md`, `roles/*/memory/engineering-principles.md`, `README.md`, and `squad.manifest.json` (`1.3.0`) to the new rules and `.mjs` CLI commands without duplicating rule tables.
+
+### Removed
+- Deleted legacy Python scripts and test suite (`skills/squad-orchestration/scripts/runtime_inspect.py`, `scripts/sync.py`, `scripts/check.py`, `tests/test_runtime_inspect.py`).
+
 ## [1.2.0] - 2026-12-25
 
 ### Added
