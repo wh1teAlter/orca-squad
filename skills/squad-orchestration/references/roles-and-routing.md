@@ -24,7 +24,7 @@
 
 ## Orca 原生协作与交接
 
-- **单一状态源**：用一个 Orca 母 Item 记录范围、Owner 决定（`Needs you`）、批次依赖、写集负责人、冻结基线与阶段结论，不另建外部状态库。
-- **跨 Bot 交接**：使用 `orca orchestration send --to bot:<name> --chat <id|new> --type question|handoff`（需原路回复用 `question`，独立承接用 `handoff`）。交接正文直接写清母 Item、岗位与阶段、目标工作区/写集、任务目标或简报路径，以及预期四项运行配置头——无需先发空内容探针消息。
+- **单一状态源与本地黑板**：用 Orca 母 Item 做高层状态与 Owner 审批锚点；多阶段方案、进度索引、批次基线与调试脚本/日志统一落在仓库外唯一任务目录（`status.md`、`plan.md`、`batches/`、`debug/`），不另建状态库、不污染业务仓库。
+- **精简交接**：跨 Bot 用 `orca orchestration send --to bot:<name> --chat <id|new> --type question|handoff`（需原路回复用 `question`，独立承接用 `handoff`）。交接正文保持精简，只写母 Item、岗位与阶段、目标工作区/写集、预期四项配置以及本地任务目录路径指针（`status.md` / `plan.md` / `baseline.md`），不粘贴长段聊天历史，也不发空探针消息。
 - **Worker 派发**：使用 `orca orchestration worker-start --item <n> --worktree <selector> --agent <agent> --model <model> --effort <effort> --spec-file <path>`，由 Orca 原生管理生命周期、工作树与运行配置。
 - **原路回报**：跨 Bot 用 `orca orchestration reply --id <msg>`，Worker 用 `worker_done`（含结论、变更路径、测试命令与真实结果、未测项与剩余风险）。普通 `status` 不唤醒等待方；同一消息只执行一次，投递结果不明先查原记录再决定，不盲目重发。

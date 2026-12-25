@@ -76,7 +76,9 @@ def check_roles(manifest: dict):
         soul = rdir / 'SOUL.md'
         ep = rdir / 'memory/engineering-principles.md'
         assert soul.is_file() and ep.is_file(), f'Missing SOUL.md or engineering-principles.md in {rdir}'
-        assert 'squad-orchestration' in soul.read_text(encoding='utf-8'), f'SOUL.md missing squad-orchestration in {rdir}'
+        soul_text = soul.read_text(encoding='utf-8')
+        assert 'squad-orchestration' in soul_text, f'SOUL.md missing squad-orchestration in {rdir}'
+        assert len(soul_text.splitlines()) <= 25, f'SOUL.md exceeds 25-line lean cap ({len(soul_text.splitlines())}L) in {rdir}'
         for f in (rdir / 'role.json', soul, ep):
             check_text_hygiene(f)
     print(f'[OK] roles ({len(roles)}): manifest, role.json, SOUL.md, and engineering-principles.md verified')

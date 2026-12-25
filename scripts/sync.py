@@ -51,21 +51,32 @@ def unrender_soul(text: str, default_name: str, cfg: dict) -> str:
 def collect_pairs(manifest: dict, mapping: dict):
     """Yield (label, repo_path, live_path, expected_bytes, is_exec, unrender_fn)."""
     skills_root = expand(mapping.get('agentsSkillsRoot', '~/.agents/skills'))
+    mirror_roots = [expand(p) for p in (mapping.get('mirrorTargets') or [])]
     for sk in manifest['skills']:
         sdir = ROOT / sk['path']
         for src in sorted(sdir.rglob('*')):
             if not src.is_file():
                 continue
             rel = src.relative_to(sdir)
-            dst = skills_root / sk['name'] / rel
+            data = src.read_bytes()
+            is_exec = src.suffix == '.py'
             yield (
                 f"skill:{sk['name']}/{rel.as_posix()}",
                 src,
-                dst,
-                src.read_bytes(),
-                src.suffix == '.py',
+                skills_root / sk['name'] / rel,
+                data,
+                is_exec,
                 None,
             )
+            for mroot in mirror_roots:
+                yield (
+                    f"mirror({mroot.parent.name}/{mroot.name}):{sk['name']}/{rel.as_posix()}",
+                    src,
+                    mroot / sk['name'] / rel,
+                    data,
+                    is_exec,
+                    None,
+                )
 
     bots_root = expand(mapping.get('botsRoot', '~/.orca/bots'))
     role_map = mapping.get('roles') or {}
@@ -180,6 +191,8 @@ def cmd_apply(manifest: dict, mapping: dict, dry_run: bool) -> int:
 def cmd_export(manifest: dict, mapping: dict, dry_run: bool) -> int:
     exported = 0
     for label, repo_path, live_path, _, _, unrender_fn in collect_pairs(manifest, mapping):
+        if label.startswith('mirror('):
+            continue
         if not live_path.exists():
             print(f'[SKIP MISSING] {live_path}')
             continue

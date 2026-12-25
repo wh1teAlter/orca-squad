@@ -36,8 +36,9 @@ npx skills add wh1teAlter/orca-squad
 1. **Orca 原生优先**：任务全周期用母 Item 管理，跨 Bot 用原生 `orchestration send/reply`，补位用原生 `worker-start` / `worker-show`，不另建外部状态库。
 2. **默认 10 步研发流**：需求简报 → 多岗联合讨论 → 产品与技术方案 → 整合计划与 Owner 对齐 → 拆批实施 → 功能与回归测试 → 停写冻结 → 每批全新独立 Cross Review + 按需独立 QA → 通过放行下一批 → 集成回归与经验复盘。
 3. **单一权威来源**：全部流程门禁收敛于全局 `skills/squad-orchestration/`，彻底消除各 Bot 重复 SOP 与口径冲突，且代码仓库 worktree 启动的 Worker 自动可见。
-4. **多引擎运行配置核验**：附带纯标准库只读脚本 `runtime_inspect.py`，支持本机 macOS Orca 的 `codex`、`antigravity`、`claude`，防止多渠道/多引擎环境下的静默降级与自动换渠道。
-5. **非破坏式管理**：绝不覆盖个人 `bot.json`、系统自动生成的 `AGENTS.md`/`CLAUDE.md`、默认账号/模型设置以及已有 `MEMORY.md` 个人长期记忆。
+4. **本地任务黑板与上下文预算**：多阶段任务的进度（`status.md`）、方案（`plan.md`）、批次基线与调试脚本/日志统一落在仓库外独立目录，新会话按索引接续；配合 diff 优先、脚本/日志落盘与按需 QA 守则，在不降 `effort` 的前提下避免踩爆 200k 上下文阶梯。
+5. **多引擎运行配置核验**：附带纯标准库只读脚本 `runtime_inspect.py`，支持本机 macOS Orca 的 `codex`、`antigravity`、`claude`，防止多渠道/多引擎环境下的静默降级与自动换渠道。
+6. **非破坏式管理**：绝不覆盖个人 `bot.json`、系统自动生成的 `AGENTS.md`/`CLAUDE.md`、默认账号/模型设置以及已有 `MEMORY.md` 个人长期记忆。
 
 ---
 
