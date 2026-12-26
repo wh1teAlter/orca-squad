@@ -14,7 +14,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   Block,
+  DEFAULT_CONTEXT_COMPACT_THRESHOLD,
   checkSession,
+  classifyContextZone,
   inspectSession,
   preflightDispatch,
   readCodexConfigProvider,
@@ -835,7 +837,7 @@ describe('runtime_inspect preflight', () => {
         },
         {
           id: uid(),
-          name: '好好先生',
+          name: 'Kojima桑',
           agent: 'codex',
           paused: false,
           folderWorkspaceId: godotFolderId,
@@ -872,7 +874,7 @@ describe('runtime_inspect preflight', () => {
       ]);
 
       // 2. Cross-engine target bot (Antigravity coordinator -> Codex-default bot)
-      const cross = preflightDispatch({ targetBot: '好好先生' }, baseOpts);
+      const cross = preflightDispatch({ targetBot: 'Kojima桑' }, baseOpts);
       assert.equal(cross.action, 'EXPLICIT_LAUNCH');
       assert.deepEqual(cross.dispatch.launchArgs, [
         'agent', 'launch',
@@ -1117,7 +1119,7 @@ describe('runtime_inspect preflight', () => {
         },
         {
           id: uid(),
-          name: '好好先生',
+          name: 'Kojima桑',
           agent: 'codex',
           paused: false,
           folderWorkspaceId: codexBotFolderId,
@@ -1203,7 +1205,7 @@ describe('runtime_inspect preflight', () => {
         env: {},
       };
       const hotCodex = preflightDispatch(
-        { targetBot: '好好先生', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+        { targetBot: 'Kojima桑', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
         codexOpts,
       );
       assert.equal(hotCodex.action, 'HOT_RESUME');
@@ -1212,7 +1214,7 @@ describe('runtime_inspect preflight', () => {
       // F2c: Active Codex account switched to acctB -> candidate from acctA must NOT hot-resume, falls back to SEND_NEW
       const switchedAcct = defaultAccounts(codexAcctB);
       const switchedRes = preflightDispatch(
-        { targetBot: '好好先生', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+        { targetBot: 'Kojima桑', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
         { ...codexOpts, getAccountState: () => switchedAcct },
       );
       assert.equal(switchedRes.action, 'SEND_NEW');
@@ -1223,7 +1225,7 @@ describe('runtime_inspect preflight', () => {
       fx.writeCodexAccountConfig(codexAcctA, 'model_provider = "custom-gw"\n');
       assert.throws(
         () => preflightDispatch(
-          { targetBot: '好好先生', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+          { targetBot: 'Kojima桑', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
           codexOpts,
         ),
         (err) => err instanceof Block && /provider mismatch/.test(err.message),
@@ -1257,5 +1259,483 @@ describe('runtime_inspect preflight', () => {
       () => execFileSync(process.execPath, [SCRIPT, 'preflight'], { encoding: 'utf8', stdio: 'pipe' }),
       (err) => err.status === 2,
     );
+  });
+});
+
+describe('runtime_inspect context telemetry', () => {
+  let tmpRoot;
+  let dbPath;
+
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-squad-ctx-test-'));
+    dbPath = path.join(tmpRoot, 'sessions.db');
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec('CREATE TABLE agent_session_records(session_id TEXT PRIMARY KEY, record_json TEXT)');
+    } finally {
+      db.close();
+    }
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  function putRow(sid, rec) {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare('INSERT OR REPLACE INTO agent_session_records VALUES (?, ?)').run(sid, JSON.stringify(rec));
+    } finally {
+      db.close();
+    }
+  }
+
+  function writeTranscript(baseDir, nativeId, lines) {
+    const filePath = path.join(baseDir, 'brain', nativeId, '.system_generated', 'logs', 'transcript.jsonl');
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, `${lines.join('\n')}\n`, 'utf8');
+    return filePath;
+  }
+
+  function makeCodexWithLines(extraLines, { ended = false } = {}) {
+    const sid = uid();
+    const thread = uid();
+    const turn = uid();
+    const suffix = `2026/12/27/rollout-ctx-${thread}.jsonl`;
+    const home = path.join(tmpRoot, 'codex-home');
+    const rollout = path.join(home, 'sessions', suffix);
+    fs.mkdirSync(path.dirname(rollout), { recursive: true });
+    const lines = [
+      JSON.stringify({ type: 'session_meta', payload: { id: thread, source: 'cli', model_provider: 'openai' } }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id: turn } }),
+      JSON.stringify({ type: 'turn_context', payload: { turn_id: turn, model: 'gpt-6.3-astra', effort: 'xhigh' } }),
+      ...extraLines,
+    ];
+    if (ended) {
+      lines.push(JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: turn } }));
+    }
+    fs.writeFileSync(rollout, `${lines.join('\n')}\n`, 'utf8');
+    putRow(sid, {
+      provider: 'codex',
+      location: { executionHostId: 'local' },
+      accountHome: { path: home },
+      options: { model: 'gpt-6.3-astra', effort: 'xhigh' },
+      providerHandleChain: [{ handle: { provider: 'codex', threadId: thread }, codexRolloutSuffix: suffix }],
+    });
+    return { sid, thread };
+  }
+
+  function makeAgy({ sid = uid(), nativeId = uid(), state = 'open' } = {}) {
+    putRow(sid, {
+      provider: 'antigravity',
+      location: { executionHostId: 'local' },
+      options: { model: 'gemini-4-neon', effort: 'xhigh' },
+      launchedAccount: { accountId: 'auth:oauth-personal', route: 'unknown' },
+      providerHandleChain: [{
+        handle: {
+          agent: 'antigravity',
+          nativeId,
+          resumeCursor: JSON.stringify({ v: 1, auth: 'agy-login', model: 'gemini-4-neon-xhigh', mcp: [] }),
+        },
+      }],
+      lastTurn: { state },
+    });
+    return { sid, nativeId };
+  }
+
+  it('classifyContextZone enforces all green/yellow/red/unknown boundaries and custom thresholds', () => {
+    assert.equal(DEFAULT_CONTEXT_COMPACT_THRESHOLD, 500_000);
+
+    // 0 compactions -> always green (never interrupts first 0 -> C ramp)
+    assert.equal(classifyContextZone(0, 0, 500_000), 'green');
+    assert.equal(classifyContextZone(450_000, 0, 500_000), 'green');
+    assert.equal(classifyContextZone(600_000, 0, 500_000), 'green');
+
+    // 1 compaction -> <60% green, 60%..80% yellow, >=80% red
+    assert.equal(classifyContextZone(299_000, 1, 500_000), 'green');
+    assert.equal(classifyContextZone(299_999, 1, 500_000), 'green');
+    assert.equal(classifyContextZone(300_000, 1, 500_000), 'yellow');
+    assert.equal(classifyContextZone(399_000, 1, 500_000), 'yellow');
+    assert.equal(classifyContextZone(399_999, 1, 500_000), 'yellow');
+    assert.equal(classifyContextZone(400_000, 1, 500_000), 'red');
+
+    // >=2 compactions -> always red regardless of low post-compact token count
+    assert.equal(classifyContextZone(60_000, 2, 500_000), 'red');
+    assert.equal(classifyContextZone(0, 3, 500_000), 'red');
+
+    // null or invalid inputs -> unknown
+    assert.equal(classifyContextZone(null, 0, 500_000), 'unknown');
+    assert.equal(classifyContextZone(100_000, null, 500_000), 'unknown');
+    assert.equal(classifyContextZone(null, null, 500_000), 'unknown');
+    assert.equal(classifyContextZone(-1, 0, 500_000), 'unknown');
+    assert.equal(classifyContextZone(100_000, -1, 500_000), 'unknown');
+    assert.equal(classifyContextZone(100_000, 1, 0), 'unknown');
+    assert.equal(classifyContextZone(Number.NaN, 1, 500_000), 'unknown');
+
+    // Custom threshold C = 200_000 -> 60% = 120_000, 80% = 160_000
+    assert.equal(classifyContextZone(119_999, 1, 200_000), 'green');
+    assert.equal(classifyContextZone(120_000, 1, 200_000), 'yellow');
+    assert.equal(classifyContextZone(159_999, 1, 200_000), 'yellow');
+    assert.equal(classifyContextZone(160_000, 1, 200_000), 'red');
+  });
+
+  it('extracts Codex rollout context telemetry (0/1/2 compactions, missing token_count, threshold precedence)', () => {
+    // 0 compactions + 450k -> green
+    const c0 = makeCodexWithLines([
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 450_000, cached_input_tokens: 300_000 } } },
+      }),
+    ]);
+    const r0 = inspectSession(undefined, {
+      dbPath,
+      platform: 'darwin',
+      env: { ORCA_AGENT_SESSION_ID: c0.sid, CODEX_THREAD_ID: c0.thread },
+    });
+    assert.deepEqual(r0.context, {
+      tokens: 450_000,
+      compactions: 0,
+      compactThreshold: 500_000,
+      zone: 'green',
+      source: 'codex-rollout',
+    });
+
+    // 1 compaction (top === 'compacted') + 350k -> yellow; trailing null-info token_count ignored
+    const c1 = makeCodexWithLines([
+      JSON.stringify({ type: 'compacted', payload: { summary: 'compacted' } }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 350_000 } } },
+      }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'token_count', info: null },
+      }),
+    ]);
+    const r1 = checkSession(
+      { agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+      undefined,
+      {
+        dbPath,
+        platform: 'darwin',
+        env: {
+          ORCA_AGENT_SESSION_ID: c1.sid,
+          CODEX_THREAD_ID: c1.thread,
+          // AGY override must be ignored for Codex
+          AGY_CLI_AUTO_COMPACT_OVERRIDE: '100000',
+        },
+      },
+    );
+    assert.equal(r1.status, 'MATCH');
+    assert.deepEqual(r1.actual.context, {
+      tokens: 350_000,
+      compactions: 1,
+      compactThreshold: 500_000,
+      zone: 'yellow',
+      source: 'codex-rollout',
+    });
+
+    // 2 compactions (top compacted + event_msg context_compacted) + 60k -> red
+    const c2 = makeCodexWithLines([
+      JSON.stringify({ type: 'compacted', payload: {} }),
+      JSON.stringify({ type: 'event_msg', payload: { type: 'context_compacted' } }),
+      JSON.stringify({
+        type: 'event_msg',
+        payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 60_000 } } },
+      }),
+    ]);
+    const r2 = inspectSession(undefined, {
+      dbPath,
+      platform: 'darwin',
+      env: {
+        ORCA_AGENT_SESSION_ID: c2.sid,
+        CODEX_THREAD_ID: c2.thread,
+        ORCA_CONTEXT_COMPACT_THRESHOLD: '400000',
+      },
+    });
+    assert.deepEqual(r2.context, {
+      tokens: 60_000,
+      compactions: 2,
+      compactThreshold: 400_000,
+      zone: 'red',
+      source: 'codex-rollout',
+    });
+
+    // Missing token_count -> tokens: null, compactions preserved, zone: unknown, never blocks check
+    const cNone = makeCodexWithLines([
+      JSON.stringify({ type: 'event_msg', payload: { type: 'context_compacted' } }),
+    ]);
+    const rNone = checkSession(
+      { agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+      undefined,
+      {
+        dbPath,
+        platform: 'darwin',
+        env: {
+          ORCA_AGENT_SESSION_ID: cNone.sid,
+          CODEX_THREAD_ID: cNone.thread,
+          ORCA_CONTEXT_COMPACT_THRESHOLD: 'not-a-number',
+        },
+      },
+    );
+    assert.equal(rNone.status, 'MATCH');
+    assert.deepEqual(rNone.actual.context, {
+      tokens: null,
+      compactions: 1,
+      compactThreshold: 500_000,
+      zone: 'unknown',
+      source: 'codex-rollout',
+    });
+  });
+
+  it('extracts Antigravity transcript context via ANTIGRAVITY_APP_DATA_DIR and agy-sessions fallback without blocking', () => {
+    // 1. Direct ANTIGRAVITY_APP_DATA_DIR for self + AGY_CLI_AUTO_COMPACT_OVERRIDE + corrupted lines
+    const selfAppDir = path.join(tmpRoot, 'direct-app-data');
+    const a1 = makeAgy();
+    writeTranscript(selfAppDir, a1.nativeId, [
+      '{corrupted-json-line',
+      '12345',
+      JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 50_000, cache_read_tokens: 150_000 }),
+      JSON.stringify({ type: 'CHECKPOINT', status: 'RUNNING', input_tokens: 999_999 }),
+      JSON.stringify({ type: 'CHECKPOINT', status: 'DONE', input_tokens: 999_999 }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 12_000, cache_read_tokens: 240_000 }),
+    ]);
+    const res1 = inspectSession(undefined, {
+      dbPath,
+      platform: 'darwin',
+      supportDir: path.join(tmpRoot, 'empty-support'),
+      env: {
+        ORCA_AGENT_SESSION_ID: a1.sid,
+        ANTIGRAVITY_CONVERSATION_ID: a1.nativeId,
+        ANTIGRAVITY_APP_DATA_DIR: selfAppDir,
+        AGY_CLI_AUTO_COMPACT_OVERRIDE: '400000',
+      },
+    });
+    // tokens = 12_000 + 240_000 = 252_000, compactions = 1, threshold = 400_000 (60%=240k, 80%=320k -> yellow)
+    assert.deepEqual(res1.context, {
+      tokens: 252_000,
+      compactions: 1,
+      compactThreshold: 400_000,
+      zone: 'yellow',
+      source: 'antigravity-transcript',
+    });
+
+    // ORCA_CONTEXT_COMPACT_THRESHOLD takes precedence over AGY_CLI_AUTO_COMPACT_OVERRIDE
+    const res1Override = inspectSession(undefined, {
+      dbPath,
+      platform: 'darwin',
+      supportDir: path.join(tmpRoot, 'empty-support'),
+      env: {
+        ORCA_AGENT_SESSION_ID: a1.sid,
+        ANTIGRAVITY_CONVERSATION_ID: a1.nativeId,
+        ANTIGRAVITY_APP_DATA_DIR: selfAppDir,
+        AGY_CLI_AUTO_COMPACT_OVERRIDE: '400000',
+        ORCA_CONTEXT_COMPACT_THRESHOLD: '300000',
+      },
+    });
+    // 252_000 >= Math.floor(300_000 * 0.8) = 240_000 -> red
+    assert.equal(res1Override.context.compactThreshold, 300_000);
+    assert.equal(res1Override.context.zone, 'red');
+
+    // 2. Fallback scan under <orcaSupportDir>/agy-sessions/<hash>/ for non-self inspect
+    const supportRoot = path.join(tmpRoot, 'orca-support');
+    const a2 = makeAgy({ state: 'settled' });
+    writeTranscript(path.join(supportRoot, 'agy-sessions', 'abc123session'), a2.nativeId, [
+      JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 10_000, cache_read_tokens: 180_000 }),
+    ]);
+    const res2 = inspectSession(a2.sid, {
+      dbPath,
+      platform: 'darwin',
+      env: { ORCA_APP_SUPPORT_DIR: supportRoot },
+    });
+    assert.deepEqual(res2.context, {
+      tokens: 190_000,
+      compactions: 0,
+      compactThreshold: 500_000,
+      zone: 'green',
+      source: 'antigravity-transcript',
+    });
+
+    // 3. Missing transcript never triggers BLOCK -> returns safe unknown
+    const aMissing = makeAgy({ state: 'settled' });
+    const resMissing = checkSession(
+      { agent: 'antigravity', provider: 'agy-login', model: 'gemini-4-neon', effort: 'xhigh' },
+      aMissing.sid,
+      {
+        dbPath,
+        platform: 'darwin',
+        supportDir: supportRoot,
+        env: {},
+      },
+    );
+    assert.equal(resMissing.status, 'MATCH');
+    assert.deepEqual(resMissing.actual.context, {
+      tokens: null,
+      compactions: null,
+      compactThreshold: 500_000,
+      zone: 'unknown',
+      source: null,
+    });
+
+    // 4. Symlink escaping baseDir is rejected safely without blocking
+    const outsideFile = path.join(tmpRoot, 'outside-secret.jsonl');
+    fs.writeFileSync(
+      outsideFile,
+      `${JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 490_000, cache_read_tokens: 0 })}\n`,
+      'utf8',
+    );
+    const aSymlink = makeAgy();
+    const symlinkBase = path.join(tmpRoot, 'symlink-app-data');
+    const linkPath = path.join(symlinkBase, 'brain', aSymlink.nativeId, '.system_generated', 'logs', 'transcript.jsonl');
+    fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+    fs.symlinkSync(outsideFile, linkPath);
+    const resSymlink = inspectSession(undefined, {
+      dbPath,
+      platform: 'darwin',
+      supportDir: path.join(tmpRoot, 'empty-support'),
+      env: {
+        ORCA_AGENT_SESSION_ID: aSymlink.sid,
+        ANTIGRAVITY_CONVERSATION_ID: aSymlink.nativeId,
+        ANTIGRAVITY_APP_DATA_DIR: symlinkBase,
+      },
+    });
+    assert.deepEqual(resSymlink.context, {
+      tokens: null,
+      compactions: null,
+      compactThreshold: 500_000,
+      zone: 'unknown',
+      source: null,
+    });
+  });
+
+  it('degrades Claude context telemetry safely to unknown without blocking', () => {
+    const sid = uid();
+    putRow(sid, {
+      provider: 'claude',
+      location: { executionHostId: 'local' },
+      options: { model: 'chan-a/claude-model', effort: 'xhigh' },
+      launchedAccount: { route: 'system', accountId: null },
+      providerHandleChain: [{ handle: { provider: 'claude', sessionId: uid() } }],
+      lastTurn: { state: 'open' },
+    });
+    const info = inspectSession(undefined, {
+      dbPath,
+      platform: 'darwin',
+      env: {
+        ORCA_AGENT_SESSION_ID: sid,
+        AGY_CLI_AUTO_COMPACT_OVERRIDE: '100000',
+      },
+    });
+    assert.deepEqual(info.context, {
+      tokens: null,
+      compactions: null,
+      compactThreshold: 500_000,
+      zone: 'unknown',
+      source: null,
+    });
+  });
+
+  it('attaches callerContext to preflight outputs (SEND_NEW, EXPLICIT_LAUNCH, HOT_RESUME, WORKER_START)', () => {
+    const fx = makePreflightFixture();
+    try {
+      const now = 1_800_000_000_000;
+      const self = fx.makeAgySession({ at: now });
+      const transcriptPath = path.join(
+        fx.root,
+        'agy-sessions',
+        'caller-hash',
+        'brain',
+        self.nativeId,
+        '.system_generated',
+        'logs',
+        'transcript.jsonl',
+      );
+      fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+      fs.writeFileSync(
+        transcriptPath,
+        `${[
+          JSON.stringify({ type: 'CHECKPOINT', status: 'DONE' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 20_000, cache_read_tokens: 340_000 }),
+        ].join('\n')}\n`,
+        'utf8',
+      );
+
+      const archFolderId = uid();
+      const feFolderId = uid();
+      const feWorkspace = `folder:${feFolderId}`;
+      fx.putBots([
+        {
+          id: uid(),
+          name: '架构师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: archFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+        {
+          id: uid(),
+          name: '前端工程师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: feFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+      ]);
+
+      const accounts = defaultAccounts();
+      const baseOpts = {
+        platform: 'darwin',
+        dbPath: fx.sessionDbPath,
+        profileDbPath: fx.profileDbPath,
+        supportDir: fx.root,
+        now,
+        env: { ORCA_AGENT_SESSION_ID: self.sid, ANTIGRAVITY_CONVERSATION_ID: self.nativeId },
+        getAccountState: () => accounts,
+      };
+      const expectedCallerCtx = {
+        tokens: 360_000,
+        compactions: 1,
+        compactThreshold: 500_000,
+        zone: 'yellow',
+        source: 'antigravity-transcript',
+      };
+
+      // SEND_NEW
+      const resNew = preflightDispatch({ targetBot: '架构师' }, baseOpts);
+      assert.equal(resNew.action, 'SEND_NEW');
+      assert.deepEqual(resNew.callerContext, expectedCallerCtx);
+
+      // EXPLICIT_LAUNCH
+      const resExplicit = preflightDispatch({ targetBot: '架构师', effort: 'high' }, baseOpts);
+      assert.equal(resExplicit.action, 'EXPLICIT_LAUNCH');
+      assert.deepEqual(resExplicit.callerContext, expectedCallerCtx);
+
+      // HOT_RESUME
+      const hotCand = fx.makeAgySession({ state: 'settled', at: now - 120_000, workspaceId: feWorkspace });
+      const resHot = preflightDispatch({ targetBot: '前端工程师', session: hotCand.sid }, baseOpts);
+      assert.equal(resHot.action, 'HOT_RESUME');
+      assert.deepEqual(resHot.callerContext, expectedCallerCtx);
+
+      // WORKER_START (inherited caller)
+      const resWorker = preflightDispatch({ targetWorker: true }, baseOpts);
+      assert.equal(resWorker.action, 'WORKER_START');
+      assert.deepEqual(resWorker.callerContext, expectedCallerCtx);
+
+      // WORKER_START (explicit all 4 fields without caller env -> safe unknown, never blocks)
+      const resWorkerNoCaller = preflightDispatch(
+        { targetWorker: true, agent: 'antigravity', provider: 'agy-login', model: 'gemini-4-neon', effort: 'xhigh' },
+        { ...baseOpts, env: {} },
+      );
+      assert.equal(resWorkerNoCaller.action, 'WORKER_START');
+      assert.deepEqual(resWorkerNoCaller.callerContext, {
+        tokens: null,
+        compactions: null,
+        compactThreshold: 500_000,
+        zone: 'unknown',
+        source: null,
+      });
+    } finally {
+      fx.cleanup();
+    }
   });
 });

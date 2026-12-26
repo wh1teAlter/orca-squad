@@ -2,6 +2,17 @@
 
 All notable changes to `orca-squad` will be documented in this file.
 
+## [2.1.0] - 2026-12-27
+
+### Added
+- **`runtime_inspect.mjs` 支持只读查看当前上下文大小与自动压缩次数**：支持从本地 Codex rollout 与 Antigravity transcript 中只读解析当前上下文占用、窗口上限与已自动压缩次数，挂载到 `inspect.context` 与 `preflight.callerContext`（不支持的引擎或日志缺失时返回 `unknown`，不会阻塞流程），并在 `tests/runtime_inspect.test.mjs` 新增 5 组离线单元测试。
+- **下游对话与 Worker 清晰命名规范**：新建的下游任务对话统一按 `<项目 · 任务>` 命名（`SEND_NEW` 自动使用 `--subject`，跨平台 `EXPLICIT_LAUNCH` 与 `worker-start` 后配合 `orca chat rename` 命名），解决 Orca 界面标题被 `──── From: ORCA_SESSION_ID:...` 截断的问题。
+
+### Changed
+- **总控换新对话改为按上下文大小与自动压缩次数判断**：在 `skills/squad-orchestration/` 中明确区分总控与下游执行者的上下文管理——总控按绿/黄/红三档判断（未压缩或压缩 1 次且低于 60% 时不主动提示，继续当前对话；压缩 1 次且达到 60%–80% 时在当前阶段完成后建议换对话并给出启动 Prompt；压缩 2 次及以上或达到 80% 时在完成手头步骤后立即整理交接），与下游执行者 `<200k` 的分片控制明确分开。
+- **全套协作文档与角色设定瘦身、去重并改写为清晰直白表述**：精简 `skills/squad-orchestration/`、12 个角色 `SOUL.md` 及 `memory/engineering-principles.md` 中的重复规则和生硬表述，让总控与各专职岗位职责更清晰易读。
+- **更新两位总控默认名、修复 Godot 版本描述漂移并补齐防回归规则**：通用软件研发小队总控默认名更新为 `Tony桑`，Godot 游戏小队总控默认名更新为 `Kojima桑`；统一 Godot 版本基线描述为 `4.6+`（以本机实测稳定版本为准），同步更新 `scripts/check.mjs` 的标题一致性与防回归规则，并更新 `squad.manifest.json`（`version: "2.1.0"`）与 `README.md`。
+
 ## [2.0.1] - 2026-12-27
 
 ### Added

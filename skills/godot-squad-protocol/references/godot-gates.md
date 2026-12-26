@@ -12,7 +12,7 @@
 
 ## 2. Worktree 并发与环境隔离规程
 
-1. **缓存同步**：同岗位并发 Worker 拉起新 Git Worktree 后，先从主仓复制 `.godot/imported/` 到新 Worktree，避免重复全量导入资产。
+1. **缓存同步**：同岗位并发 Worker 创建新 Git Worktree 后，先从主仓复制 `.godot/imported/` 到新 Worktree，避免重复全量导入资产。
 2. **`user://` 隔离**：每个并行 Worktree 在根部写入被 `.gitignore` 忽略的 `override.cfg`，将 `application/config/custom_user_dir_name` 指向独立目录，防止并行跑测互相踩存档。
 3. **Editor 互斥**：Godot Editor GUI 处于打开状态时，严禁对该目录执行 `git checkout`、`git merge`、`git rebase` 或批量改动 `.tscn`/`.uid`。
 4. **MCP 端口隔离（后续按需启用时）**：并发 Worker 优先使用无头 CLI 或文件级 MCP；实时编辑器 WebSocket MCP 仅绑单一主编辑实例或显式分配不冲突的 `127.0.0.1` 端口。

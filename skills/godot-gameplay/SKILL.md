@@ -12,7 +12,7 @@ description: "Godot 4.x 核心系统、Batch 0 契约骨架与玩法机制工程
 1. **GDScript 强类型优先**：所有变量、函数参数、返回值与数组/字典尽量显式标注类型（`var hp: int = 100`、`Array[ItemData]`、`-> void`）；禁止使用 Godot 3 废弃 API（如 `yield`、`KinematicBody2D`、`move_and_slide` 旧签名、`connect("sig", self, "fn")`）。
 2. **C# (.NET) 可选分支红线**：若项目启用 C#，所有 Godot 节点/资源类必须声明 `partial`、生命周期方法遵循 PascalCase（`_Ready`、`_PhysicsProcess`）、导出字段使用 `[Export]`，每次修改后必须跑通 `dotnet build` 验证源生成器。
 3. **帧率无关与物理分离**：物理位移、碰撞判定、冷却与状态机推进放在 `_physics_process(delta)`，绝不把核心判定绑定在可变帧率的 `_process` 中；随机计算统一使用可注入种子的 `RandomNumberGenerator`，不在核心逻辑里散落无种子全局 `randf()`。
-4. **Command Seam 输入解耦**：将 `Input` 读取收口在独立输入采集组件，转换为高层语义指令传给状态机或角色控制器，使测试脚本无需模拟硬件事件即可驱动核心逻辑。
+4. **Command Seam 输入解耦**：将 `Input` 读取集中在独立输入采集组件中，转换为高层语义指令传给状态机或角色控制器，使测试脚本无需模拟硬件事件即可驱动核心逻辑。
 
 ## 2. `.tscn` / `.tres` / `.uid` / `project.godot` 安全法则
 

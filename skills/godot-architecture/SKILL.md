@@ -9,7 +9,7 @@ description: "Godot 4.x 引擎架构设计、场景树组合建模、契约定�
 
 ## 1. 技术基线与四大架构支柱
 
-1. **锁死引擎基线**：明确精确 Godot 版本（默认 4.6.x / 4.7.x 稳定线）、渲染器（Forward+ / Mobile / Compatibility）、2D 或 3D 物理后端（3D 默认 Jolt Physics）、目标语言（默认 GDScript 强类型优先，明确是否启用 C# .NET）及多分辨率缩放策略（`stretch/mode` 与 `stretch/aspect`）。
+1. **固定引擎基线**：明确精确 Godot 版本（默认 4.6+，以本机实测稳定版本为准）、渲染器（Forward+ / Mobile / Compatibility）、2D 或 3D 物理后端（3D 默认 Jolt Physics）、目标语言（默认 GDScript 强类型优先，明确是否启用 C# .NET）及多分辨率缩放策略（`stretch/mode` 与 `stretch/aspect`）。
 2. **组合优于继承（Composition）**：按单一职责拆解实体组件（如 `HealthComponent`、`HitboxComponent`、`MovementComponent`），限制节点继承深度，保证每个脚本与子场景可独立复用与单测。
 3. **Resource 数据驱动 + EventBus 解耦**：静态配置、数值模板、关卡波次统一建模为强类型自定义 `Resource`（`class_name` + `@export`）；跨系统通信经由类型化 `EventBus` 信号总线，禁止跨场景硬编码 `get_node("../../...")` 与全局可变状态滥用。
 4. **可测性与确定性设计**：强制输入层与玩法层分离（**Command Seam**），随机行为统一走可注入种子的 `RandomNumberGenerator`，物理与核心状态推演依托固定步长（`_physics_process`），确保自动化单测与千局 Bot 模拟可复现。

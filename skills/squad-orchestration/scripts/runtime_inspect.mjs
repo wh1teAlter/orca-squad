@@ -14,6 +14,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 export const FIELDS = ['agent', 'provider', 'model', 'effort'];
 export const DEFAULT_HOT_RESUME_MAX_IDLE_SECONDS = 2700;
+export const DEFAULT_CONTEXT_COMPACT_THRESHOLD = 500_000;
 const UNRESOLVED = new Set(['', 'default', 'inherit', 'auto', 'unknown', 'null', 'none']);
 const ANTIGRAVITY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const SUPPORTED_AGENTS = new Set(['codex', 'antigravity', 'claude']);
@@ -43,6 +44,80 @@ function requireCond(ok, message) {
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parsePositiveInt(raw) {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function resolveCompactThreshold(agent, env = process.env) {
+  const fromOrca = parsePositiveInt(env?.ORCA_CONTEXT_COMPACT_THRESHOLD);
+  if (fromOrca !== null) return fromOrca;
+  if (agent === 'antigravity') {
+    const fromAgy = parsePositiveInt(env?.AGY_CLI_AUTO_COMPACT_OVERRIDE);
+    if (fromAgy !== null) return fromAgy;
+  }
+  return DEFAULT_CONTEXT_COMPACT_THRESHOLD;
+}
+
+export function classifyContextZone(
+  tokens,
+  compactions,
+  compactThreshold = DEFAULT_CONTEXT_COMPACT_THRESHOLD,
+) {
+  if (
+    typeof tokens !== 'number'
+    || !Number.isFinite(tokens)
+    || tokens < 0
+    || typeof compactions !== 'number'
+    || !Number.isInteger(compactions)
+    || compactions < 0
+    || typeof compactThreshold !== 'number'
+    || !Number.isFinite(compactThreshold)
+    || compactThreshold <= 0
+  ) {
+    return 'unknown';
+  }
+  if (compactions >= 2) return 'red';
+  if (compactions === 1) {
+    if (tokens >= Math.floor(compactThreshold * 0.8)) return 'red';
+    if (tokens >= Math.floor(compactThreshold * 0.6)) return 'yellow';
+    return 'green';
+  }
+  return 'green';
+}
+
+function unknownContextTelemetry(compactThreshold) {
+  return {
+    tokens: null,
+    compactions: null,
+    compactThreshold,
+    zone: 'unknown',
+    source: null,
+  };
+}
+
+function buildContextTelemetry(tokens, compactions, compactThreshold, source) {
+  const safeTokens = typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0
+    ? Math.round(tokens)
+    : null;
+  const safeCompactions = typeof compactions === 'number' && Number.isInteger(compactions) && compactions >= 0
+    ? compactions
+    : null;
+  return {
+    tokens: safeTokens,
+    compactions: safeCompactions,
+    compactThreshold,
+    zone: classifyContextZone(safeTokens, safeCompactions, compactThreshold),
+    source: source ?? null,
+  };
 }
 
 export function ident(value) {
@@ -306,6 +381,8 @@ function readCodexRollout(rolloutPath, thread, env) {
   let endKind = null;
   const seenTurns = new Set();
   let contexts = [];
+  let compactions = 0;
+  let lastInputTokens = null;
 
   const text = fs.readFileSync(rolloutPath, 'utf8');
   for (const rawLine of text.split('\n')) {
@@ -317,10 +394,28 @@ function readCodexRollout(rolloutPath, thread, env) {
     if (typeof top === 'string' && CODEX_EVENT_KINDS.has(top)) {
       throw new Block(`Unsupported top-level runtime event: ${top}`);
     }
+    if (top === 'compacted') {
+      compactions += 1;
+      continue;
+    }
     let kind;
     let data;
     if (top === 'event_msg') {
       const evt = isPlainObject(payload) ? payload.type : undefined;
+      if (evt === 'context_compacted') {
+        compactions += 1;
+        continue;
+      }
+      if (evt === 'token_count') {
+        const lastUsage = isPlainObject(payload?.info) && isPlainObject(payload.info.last_token_usage)
+          ? payload.info.last_token_usage
+          : null;
+        const inp = lastUsage ? lastUsage.input_tokens : undefined;
+        if (typeof inp === 'number' && Number.isSafeInteger(inp) && inp >= 0) {
+          lastInputTokens = inp;
+        }
+        continue;
+      }
       if (typeof evt !== 'string' || !CODEX_EVENT_KINDS.has(evt)) {
         continue;
       }
@@ -393,6 +488,8 @@ function readCodexRollout(rolloutPath, thread, env) {
       'Conflicting Codex turn configuration',
     );
   }
+  const compactThreshold = resolveCompactThreshold('codex', env);
+  const context = buildContextTelemetry(lastInputTokens, compactions, compactThreshold, 'codex-rollout');
   return {
     provider,
     model,
@@ -400,6 +497,7 @@ function readCodexRollout(rolloutPath, thread, env) {
     thread,
     turn: currentTurn,
     active: endKind === null,
+    context,
   };
 }
 
@@ -456,7 +554,102 @@ function splitCompoundModel(rawCompound, effortErrorMessage) {
   };
 }
 
-function inspectAntigravity(rec, sid, isSelf, env) {
+function safeTranscriptFile(baseDir, nativeId) {
+  if (typeof baseDir !== 'string' || !path.isAbsolute(baseDir)) {
+    return null;
+  }
+  try {
+    const realBase = fs.realpathSync(baseDir);
+    const candidate = path.resolve(realBase, 'brain', nativeId, '.system_generated', 'logs', 'transcript.jsonl');
+    if (!fs.existsSync(candidate)) return null;
+    const resolved = fs.realpathSync(candidate);
+    const rel = path.relative(realBase, resolved);
+    const inside = rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    if (!inside) return null;
+    if (!fs.statSync(resolved).isFile()) return null;
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
+function locateAntigravityTranscript(nativeId, isSelf, env, supportDir) {
+  if (isSelf && typeof env?.ANTIGRAVITY_APP_DATA_DIR === 'string' && path.isAbsolute(env.ANTIGRAVITY_APP_DATA_DIR)) {
+    const direct = safeTranscriptFile(env.ANTIGRAVITY_APP_DATA_DIR, nativeId);
+    if (direct !== null) return direct;
+  }
+  const baseSupport = supportDir ?? orcaSupportDir(env);
+  if (typeof baseSupport !== 'string' || !path.isAbsolute(baseSupport)) {
+    return null;
+  }
+  const agyRoot = path.join(baseSupport, 'agy-sessions');
+  try {
+    const realRoot = fs.realpathSync(agyRoot);
+    if (!fs.statSync(realRoot).isDirectory()) return null;
+    const entries = fs.readdirSync(realRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    for (const name of entries) {
+      const found = safeTranscriptFile(path.join(realRoot, name), nativeId);
+      if (found !== null) {
+        const relRoot = path.relative(realRoot, found);
+        if (relRoot !== '' && !relRoot.startsWith('..') && !path.isAbsolute(relRoot)) {
+          return found;
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function readAntigravityContext(nativeId, isSelf, env, supportDir) {
+  const compactThreshold = resolveCompactThreshold('antigravity', env);
+  const transcriptPath = locateAntigravityTranscript(nativeId, isSelf, env, supportDir);
+  if (transcriptPath === null) {
+    return unknownContextTelemetry(compactThreshold);
+  }
+  try {
+    const text = fs.readFileSync(transcriptPath, 'utf8');
+    let compactions = 0;
+    let lastTokens = null;
+    for (const rawLine of text.split('\n')) {
+      if (!rawLine.trim()) continue;
+      let entry;
+      try {
+        entry = JSON.parse(rawLine);
+      } catch {
+        continue;
+      }
+      if (!isPlainObject(entry)) continue;
+      if (entry.type === 'CHECKPOINT') {
+        if (entry.status === 'DONE') {
+          compactions += 1;
+        }
+        continue;
+      }
+      if (
+        typeof entry.input_tokens === 'number'
+        && Number.isFinite(entry.input_tokens)
+        && entry.input_tokens >= 0
+      ) {
+        const cacheRead = typeof entry.cache_read_tokens === 'number'
+          && Number.isFinite(entry.cache_read_tokens)
+          && entry.cache_read_tokens >= 0
+          ? entry.cache_read_tokens
+          : 0;
+        lastTokens = Math.round(entry.input_tokens + cacheRead);
+      }
+    }
+    return buildContextTelemetry(lastTokens, compactions, compactThreshold, 'antigravity-transcript');
+  } catch {
+    return unknownContextTelemetry(compactThreshold);
+  }
+}
+
+function inspectAntigravity(rec, sid, isSelf, env, supportDir) {
   const opts = isPlainObject(rec.options) ? rec.options : {};
   const chain = Array.isArray(rec.providerHandleChain) ? rec.providerHandleChain : [];
   requireCond(chain.length > 0 && isPlainObject(chain[chain.length - 1]), 'Missing Antigravity handle');
@@ -523,10 +716,11 @@ function inspectAntigravity(rec, sid, isSelf, env) {
     session: sid,
     nativeId,
     active,
+    context: readAntigravityContext(nativeId, isSelf, env, supportDir),
   };
 }
 
-function inspectClaude(rec, sid, isSelf) {
+function inspectClaude(rec, sid, isSelf, env) {
   const opts = isPlainObject(rec.options) ? rec.options : {};
   const model = pinned(opts.model, 'model');
   const effort = pinned(opts.effort, 'effort');
@@ -550,6 +744,7 @@ function inspectClaude(rec, sid, isSelf) {
     session: sid,
     nativeId,
     active,
+    context: unknownContextTelemetry(resolveCompactThreshold('claude', env)),
   };
 }
 
@@ -606,7 +801,8 @@ export function inspectSession(sid = undefined, options = {}) {
     : undefined;
   requireCond(adapter !== undefined, `Unsupported agent adapter: ${agent}`);
 
-  const info = adapter(rec, target, isSelf, env);
+  const supportDir = options.supportDir ?? orcaSupportDir(env);
+  const info = adapter(rec, target, isSelf, env, supportDir);
   const lastTurnAt = validEpochMs(isPlainObject(rec.lastTurn) ? rec.lastTurn.at : undefined)
     ?? validEpochMs(rec.updatedAt);
   const idleSeconds = info.active
@@ -878,6 +1074,24 @@ function resolveExpectedConfig(params, options) {
   return { expected, self };
 }
 
+function resolveCallerContext(self, options) {
+  if (self && self.context) {
+    return self.context;
+  }
+  const env = options.env ?? process.env;
+  if (typeof env?.ORCA_AGENT_SESSION_ID === 'string' && env.ORCA_AGENT_SESSION_ID.length > 0) {
+    try {
+      const inspectedSelf = inspectSession(undefined, options);
+      if (inspectedSelf && inspectedSelf.context) {
+        return inspectedSelf.context;
+      }
+    } catch {
+      // Read-only context telemetry must never block explicit-config preflight.
+    }
+  }
+  return unknownContextTelemetry(resolveCompactThreshold(null, env));
+}
+
 export function preflightDispatch(params, options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
@@ -899,7 +1113,8 @@ export function preflightDispatch(params, options = {}) {
     requireCond(!isGroupSession(params.session), 'Cannot hot-resume a shared group chat session');
   }
 
-  const { expected } = resolveExpectedConfig(params, options);
+  const { expected, self } = resolveExpectedConfig(params, options);
+  const callerContext = resolveCallerContext(self, options);
   const getAccounts = options.getAccountState ?? (() => readOrcaAccounts(env));
 
   if (hasWorker) {
@@ -913,6 +1128,7 @@ export function preflightDispatch(params, options = {}) {
       action: 'WORKER_START',
       expected,
       activeProvider: activeCtx.provider,
+      callerContext,
       dispatch: {
         workerStartArgs: ['orchestration', 'worker-start', ...buildEngineLaunchFlags(expected)],
       },
@@ -984,6 +1200,7 @@ export function preflightDispatch(params, options = {}) {
           action: 'HOT_RESUME',
           expected,
           activeProvider: activeCtx.provider,
+          callerContext,
           target: {
             kind: 'bot',
             name: bot.name,
@@ -1042,6 +1259,7 @@ export function preflightDispatch(params, options = {}) {
       action: 'SEND_NEW',
       expected,
       activeProvider: activeCtx.provider,
+      callerContext,
       target: {
         kind: 'bot',
         name: bot.name,
@@ -1066,6 +1284,7 @@ export function preflightDispatch(params, options = {}) {
     action: 'EXPLICIT_LAUNCH',
     expected,
     activeProvider: activeCtx.provider,
+    callerContext,
     target: {
       kind: 'bot',
       name: bot.name,

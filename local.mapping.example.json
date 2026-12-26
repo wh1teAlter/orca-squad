@@ -9,7 +9,7 @@
   "roles": {
     "coordinator": {
       "dir": "bot",
-      "name": "带师兄"
+      "name": "Tony桑"
     },
     "product-manager": {
       "dir": "bot-2",
@@ -38,7 +38,7 @@
     },
     "godot-producer": {
       "dir": "bot-7",
-      "name": "好好先生"
+      "name": "Kojima桑"
     },
     "godot-game-designer": {
       "dir": "bot-8",

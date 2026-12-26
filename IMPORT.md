@@ -21,8 +21,8 @@ orca skills installed
 展示检查结果，并确认以下 4 项（给出合理默认推荐）：
 
 1. **导入小队范围**：确认仅导入 **通用软件研发小队（6 Bot + 2 共享 Skill）**、仅导入 **Godot 4.x 游戏开发小队（6 Bot + 8 Skill）**，还是 **全部双小队（12 Bot + 8 Skill）**。
-2. **各小队 Coordinator 称呼**：研发小队默认 `带师兄`，Godot 小队默认 `好好先生`；均可按用户偏好替换为自定义名称（如 `Squad Lead`、`游戏制作人`）。
-3. **各岗位运行引擎、默认模型与力度**：完全尊重用户本机已安装引擎（`orca agent installed`），不套用仓库作者的环境偏好。请与用户确认所选小队全部 Bot 各自要通过 `orca bot set` 显式钉死的 `<agent>`、`<model>` 与 `<effort>`（防止 Home Chat 或共享群聊因缺 `options.model` 导致静默降级）。若主会话与专职 Bot 默认引擎不同，Coordinator 经 `preflight` 仍可直接在专职 Bot 目录按需拉起匹配平台会话；若用户显式选择按岗混编引擎，则按显式目标四项核验。
+2. **各小队 Coordinator 称呼**：研发小队默认 `Tony桑`，Godot 小队默认 `Kojima桑`；均可按用户偏好替换为自定义名称（如 `Squad Lead`、`游戏制作人`）。
+3. **各岗位运行引擎、默认模型与力度**：完全尊重用户本机已安装引擎（`orca agent installed`），不套用仓库作者的环境偏好。请与用户确认所选小队全部 Bot 各自要通过 `orca bot set` 显式钉死的 `<agent>`、`<model>` 与 `<effort>`（防止 Home Chat 或共享群聊因缺 `options.model` 导致静默降级）。若主会话与专职 Bot 默认引擎不同，Coordinator 经 `preflight` 仍可直接在专职 Bot 目录按需启动匹配平台的对话；若用户显式选择按岗混编引擎，则按显式目标四项核验。
 4. **已有同名 Bot 处理方式**：若 `orca bot list` 已存在同名或同职责 Bot，确认是“自动备份原 `SOUL.md` / `memory/engineering-principles.md` 后更新”还是“跳过该 Bot”。
 
 ## 3. 出具导入计划并等待确认

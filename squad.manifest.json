@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "name": "orca-squad",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Portable Orca multi-squad templates (6-Bot Engineering Squad + 6-Bot Godot 4.x Game Dev Squad) with v2 Coordinator-side runtime preflight, value-triaged autonomous convergence, and 8 shareable collaboration skills.",
   "orcaMinVersion": "1.4.0",
   "squads": [
@@ -25,7 +25,7 @@
       "scope": "shared",
       "squads": ["engineering", "godot"],
       "required": true,
-      "description": "v2 squad collaboration protocol: 10-step workflow, Coordinator-side runtime preflight & sign-off verification, phase-boundary session handoff & close-on-done hygiene, L1/L2/L3 value triage, root-cause-first autonomous convergence, and workspace protection."
+      "description": "v2 squad collaboration protocol: 10-step workflow, Coordinator-side runtime preflight & read-only context-usage telemetry, context/compaction-based session handoff, clear <project · task> downstream chat naming & close-on-done hygiene, L1/L2/L3 value triage, root-cause-first autonomous convergence, and workspace protection."
     },
     {
       "name": "knowledge-retrospective",
@@ -88,7 +88,7 @@
     {
       "slug": "coordinator",
       "squad": "engineering",
-      "defaultName": "带师兄",
+      "defaultName": "Tony桑",
       "aliases": ["Squad Lead", "主控协调员"],
       "kind": "coordinator",
       "purpose": "固定角色小队唯一的 Coordinator，负责任务分类、岗位协调、方案整合、Owner 对齐、分批推进与最终交付。",
@@ -142,7 +142,7 @@
     {
       "slug": "godot-producer",
       "squad": "godot",
-      "defaultName": "好好先生",
+      "defaultName": "Kojima桑",
       "aliases": ["Game Producer", "游戏制作人", "Godot Coordinator"],
       "kind": "coordinator",
       "purpose": "Godot 游戏开发小队唯一的 Coordinator（游戏制作人），负责任务分类、垂直切片规划、岗位协调、方案整合、Owner 对齐、分批推进、冻结验收与试玩交付。",

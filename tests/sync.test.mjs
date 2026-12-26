@@ -64,7 +64,7 @@ describe('scripts/sync.mjs', () => {
     const engMapping = {
       ...basePaths('eng'),
       roles: {
-        coordinator: { dir: 'bot', name: '带师兄' },
+        coordinator: { dir: 'bot', name: 'Tony桑' },
         'product-manager': { dir: 'bot-2', name: '产品经理', techSkill: '' },
         architect: { dir: 'bot-3', name: '架构师', techSkill: '' },
         'frontend-engineer': { dir: 'bot-4', name: '前端工程师', techSkill: '' },
@@ -91,7 +91,7 @@ describe('scripts/sync.mjs', () => {
     const godotMapping = {
       ...basePaths('godot'),
       roles: {
-        'godot-producer': { dir: 'bot-7', name: '好好先生' },
+        'godot-producer': { dir: 'bot-7', name: 'Kojima桑' },
         'godot-game-designer': { dir: 'bot-8', name: '游戏策划' },
         'godot-engine-architect': { dir: 'bot-9', name: '引擎架构师' },
         'godot-gameplay-engineer': { dir: 'bot-10', name: '玩法系统工程师' },
@@ -169,8 +169,8 @@ describe('scripts/sync.mjs', () => {
     const wsMapping = {
       ...basePaths('ws-dir'),
       roles: {
-        coordinator: { dir: '  bot  ', name: '带师兄' },
-        'godot-producer': { dir: '   ', name: '好好先生' },
+        coordinator: { dir: '  bot  ', name: 'Tony桑' },
+        'godot-producer': { dir: '   ', name: 'Kojima桑' },
       },
     };
     assert.deepEqual([...resolveActiveSquads(MANIFEST, wsMapping)], ['engineering']);
@@ -216,9 +216,9 @@ describe('scripts/sync.mjs', () => {
 
     const prodSoul = fs.readFileSync(path.join(ROOT, 'roles/godot-producer/SOUL.md'), 'utf8');
     const prodCfg = { name: '游戏制作人' };
-    const renderedProd = renderSoul(prodSoul, '好好先生', prodCfg);
+    const renderedProd = renderSoul(prodSoul, 'Kojima桑', prodCfg);
     assert.ok(renderedProd.startsWith('# 游戏制作人\n'));
-    assert.equal(unrenderSoul(renderedProd, '好好先生', prodCfg), prodSoul);
+    assert.equal(unrenderSoul(renderedProd, 'Kojima桑', prodCfg), prodSoul);
   });
 
   it('handles skillTargetOverrides with mirrorTargets, symlinkTargets, and CLI apply/diff/export', () => {
