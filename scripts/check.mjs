@@ -72,6 +72,20 @@ const FORBIDDEN_REPO_FILENAMES = new Set([
   ['CLAUDE', 'md'].join('.'),
 ]);
 
+const FORBIDDEN_ROLE_SPEC_BLOCKS = [
+  '## 阶段交接',
+  '## 总控阶段切窗与交接',
+  '通用启动 Prompt 模板',
+  '### 下游对话与 Worker 用完即关',
+  'orca bot chats close',
+  'orca orchestration worker-release',
+];
+
+const COORDINATOR_PHASE_HANDOFF_RE = /(?:切分总控对话|总控阶段切窗|阶段交接)/;
+const COORDINATOR_HANDOFF_PROMPT_RE = /启动\s*Prompt/i;
+const COORDINATOR_CLOSE_ON_DONE_RE = /(?:用完即关|关闭[与和并/]释放)/;
+const SPECIALIST_FORBIDDEN_COORDINATOR_RULES_RE = /(?:切分总控对话|总控阶段切窗|下一阶段启动\s*Prompt|用完的专职\s*Bot\s*对话|下游对话与\s*Worker\s*用完即关|及时关闭\/释放|用完即关)/i;
+
 function walkAll(dir, { skipNames = new Set() } = {}) {
   const out = [];
   function walk(cur) {
@@ -365,11 +379,26 @@ function checkRoles(manifest, validSquadIds, validSkillNames) {
 
     const soul = path.join(rdir, 'SOUL.md');
     const soulText = fs.readFileSync(soul, 'utf8');
+    const epText = fs.readFileSync(path.join(rdir, 'memory/engineering-principles.md'), 'utf8');
     const lines = lineCount(soulText);
     assert.ok(lines <= 25, `SOUL.md exceeds 25-line lean cap (${lines}L) in ${rdir}`);
+    for (const [docLabel, docText] of [['SOUL.md', soulText], ['memory/engineering-principles.md', epText]]) {
+      for (const block of FORBIDDEN_ROLE_SPEC_BLOCKS) {
+        assert.ok(
+          !docText.includes(block),
+          `${docLabel} must not duplicate phase handoff/cleanup spec (${JSON.stringify(block)}) in ${rdir}`,
+        );
+      }
+    }
 
     if (role.kind === 'coordinator') {
       assert.ok(soulText.includes('squad-orchestration'), `Coordinator SOUL.md missing squad-orchestration in ${rdir}`);
+      assert.ok(
+        COORDINATOR_PHASE_HANDOFF_RE.test(soulText)
+          && COORDINATOR_HANDOFF_PROMPT_RE.test(soulText)
+          && COORDINATOR_CLOSE_ON_DONE_RE.test(soulText),
+        `Coordinator SOUL.md missing concise phase-handoff/close-on-done trigger in ${rdir}`,
+      );
       assert.ok(
         meta.recommendedSkills.includes('squad-orchestration'),
         `Coordinator role.json missing squad-orchestration in ${rdir}`,
@@ -385,10 +414,15 @@ function checkRoles(manifest, validSquadIds, validSkillNames) {
         );
       }
     } else {
-      // v2 anti-regression: specialists do not perform turn-1 four-field self-verification
+      // v2 anti-regression: specialists do not perform turn-1 four-field self-verification or coordinator phase handoff
       assert.ok(
         !soulText.includes('完成本回合四项运行配置核验'),
         `Specialist SOUL.md regressed to v1 self-verification wording in ${rdir}`,
+      );
+      assert.ok(
+        !SPECIALIST_FORBIDDEN_COORDINATOR_RULES_RE.test(soulText)
+          && !SPECIALIST_FORBIDDEN_COORDINATOR_RULES_RE.test(epText),
+        `Specialist role files should not include coordinator phase-switching or close-on-done rule in ${rdir}`,
       );
       assert.ok(
         !meta.recommendedSkills.includes('squad-orchestration'),

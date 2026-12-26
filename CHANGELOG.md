@@ -2,6 +2,17 @@
 
 All notable changes to `orca-squad` will be documented in this file.
 
+## [2.0.1] - 2026-12-27
+
+### Added
+- **Coordinator phase-boundary session handoff & reusable startup prompt template** in `skills/squad-orchestration/references/roles-and-routing.md` (`## 总控阶段切窗与交接（Coordinator 会话边界）` & `### 通用启动 Prompt 模板`): defines clear split boundaries (verifiable milestone transitions or approaching the 200k context threshold, avoiding over-splitting), a 4-step phase-close checklist (confirm write-stop and close finished downstream chats/workers, update `status.md` handoff entry and mother Item, brief Owner, emit a single copy-pasteable next-phase startup prompt and stop in the current session), and fresh specialist session startup in the next phase.
+- **Downstream specialist chat & Worker close-on-done hygiene** in `skills/squad-orchestration/references/roles-and-routing.md` (`### 下游对话与 Worker 用完即关（防 UI 与 48h 注入堆积）`): requires Coordinators to close one-off read-only chats (`orca bot chats close`) immediately after sign-off, close batch implementation chats once approved/replaced/phase-closed, and release retained completed Workers (`orca orchestration worker-release`) while never closing active/pending chats, Home Chat, or group chats.
+- **Anti-duplication & role-boundary regression gates in `scripts/check.mjs`**: blocks copying full phase-handoff / startup-prompt / close-on-done protocol blocks or cleanup CLI commands into any role's `SOUL.md` or `memory/engineering-principles.md`, verifies concise phase-handoff and close-on-done triggers in Coordinator `SOUL.md`, and prevents specialist `SOUL.md` / `memory/engineering-principles.md` from mixing in Coordinator phase-switching or close-on-done rules (alongside the existing `SOUL.md <= 25` line cap, hygiene, link, and unit test gates).
+
+### Changed
+- Kept `roles/coordinator/SOUL.md` (17 lines) and `roles/godot-producer/SOUL.md` (18 lines) lean by adding only a concise phase-handoff & close-on-done trigger bullet pointing to `squad-orchestration` rather than duplicating protocol specs or prompt templates.
+- Aligned `skills/squad-orchestration/SKILL.md` (step 9 and reference index), `skills/squad-orchestration/references/gates-and-safety.md` (`status.md` single handoff entry), `squad.manifest.json` (`version: "2.0.1"` and `squad-orchestration` description), and `README.md` with the `v2.0.1` phase-handoff and close-on-done workflow.
+
 ## [2.0.0] - 2026-12-26
 
 ### Breaking Changes

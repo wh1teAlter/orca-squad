@@ -25,9 +25,41 @@
    - **探索隔离边界**：专职岗位继续严禁自行派生 Worker/子代理，仅由 Coordinator 在派发层按需发起前置只读调研。
 2. **优先专职 Bot（1 条 `preflight` 决定直发还是跨平台直连）**：新工作优先交由对应专职 Bot 承担，不因目标引擎与对方默认引擎不同就直接退化为泛化 Worker；独立审查或独立 QA 直接开启全新上下文。派发前执行 `node '<skill_dir>/scripts/runtime_inspect.mjs' preflight --target-bot '<Bot名>' [--effort high]`：
    - **`SEND_NEW`**（目标 Bot 默认四项与预期完全一致）：直接 `orca orchestration send --to bot:<name> --chat new --type question|handoff --body-file <path>` 正常派发。
-   - **`EXPLICIT_LAUNCH`**（跨平台、换模型、轻量降 `high` 或目标 Bot 未固化默认 launch）：不修改对方默认设置，直接按 `preflight` 返回的 `dispatch.launchArgs` 执行 `orca agent launch ... --surface chat --json` 在该专职 Bot 目录拉起目标平台新会话，再用返回的 `sessionId` 执行 `orca orchestration send --to bot:<name> --chat <sessionId> --type question|handoff --body-file <path>` 正常派发；阶段结束后按需 `orca bot chats close <id> --bot <name>` 归档。
+   - **`EXPLICIT_LAUNCH`**（跨平台、换模型、轻量降 `high` 或目标 Bot 未固化默认 launch）：不修改对方默认设置，直接按 `preflight` 返回的 `dispatch.launchArgs` 执行 `orca agent launch ... --surface chat --json` 在该专职 Bot 目录拉起目标平台新会话，再用返回的 `sessionId` 执行 `orca orchestration send --to bot:<name> --chat <sessionId> --type question|handoff --body-file <path>` 正常派发；用完后按下方「下游对话与 Worker 用完即关」纪律及时关闭。
 3. **按需 Worker 补位**：仅在需要独立新 Git worktree 写隔离（`--worktree new-child`）、同岗位并发多实例、远端主机（`--on <server>`）、专职岗位缺失/不可用、存在独立性冲突（如架构师参与了实现），或 Owner 明确指定时，记录依据后先跑 `preflight --target-worker [--effort high]`（远端主机直接显式传参并以 `worker-show` 留证），按返回的 `dispatch.workerStartArgs` 启动满足同等约束的 Worker 补位。
 4. **禁止绕过保护**：Owner 暂停、provider 熔断、投递状态不明、候选会话处于活跃运行态或未确认原执行者停写时，禁止换人或新建会话绕过。
+
+## 总控阶段切窗与交接（Coordinator 会话边界）
+
+多阶段长期任务默认按**可独立验收的阶段**切分总控对话，避免单条总控会话无限膨胀、反复压缩或跨阶段失焦：
+
+- **切窗边界（避免过度切窗）**：
+  - **应当切总控对话**：① 到达可独立验收、试玩或审阅的大阶段/里程碑边界（如方案封版 → 研发实施、M0 → M1、Phase 1 → Phase 2）；② 当前总控单会话逼近 200k 上下文红线、已触发压缩或因超长运行明显变钝（此时可主动收口并只交接当前未完目标）。
+  - **无需切总控对话**：简单问答、同一阶段内连贯推进的相邻小批次、常规局部修复与复验、内部子任务。
+- **阶段内专注**：每个总控对话开场明确本阶段唯一可验收目标、范围与完成标准；阶段内的并行、修复与复验围绕同一目标，新增想法先记入待办或黑板，不临时扩范围。
+- **阶段收尾交接清单**：
+  1. 核实所有相关专职岗位与 Worker 已停写，并将本阶段已用完的专职 Bot 对话与不再续接的已结单 Worker 全部关闭/释放；
+  2. 更新原项目黑板（在 `status.md` 顶部标出当前唯一交接入口）与母 Item：记明当前版本/基线与验收证据、已通过与未覆盖/未测项、有效决定与已获授权边界、待决取舍及下一步（**未通过不得标作完成**；需换对话续做时只交接当前未完目标，不扩大已有授权）；
+  3. 向 Owner 简短汇报结果并集中列出必要取舍；
+  4. 最后仅给出**一段短代码块形式、可直接复制的下一阶段启动 Prompt**（替换所有占位符并删去无关项，不要求 Owner 拼接旧消息）；全部任务收官时直接总结收尾，不输出交接 Prompt。
+- **停写停派与下阶段衔接**：给出交接 Prompt 后**立即停在本阶段**，由 Owner 手动开启新总控对话，旧会话不再自动续派。下一阶段启动后，新总控按需为参与的专职 Bot 开全新会话（重新做 `preflight` 核验当前配置与工作归属），复用同一母 Item、项目黑板与已验证成果，按需切片读取，不搬运旧聊天记录。
+
+### 下游对话与 Worker 用完即关（防 UI 与 48h 注入堆积）
+
+Orca 不会自动关闭专职 Bot 的任务对话，留着不用既会让 UI 堆积大量废标签，也会污染该 Bot 的 48 小时活跃对话上下文。关闭对话仅移出活跃列表、完整保留历史（随时可 `orca bot chats open <chat-id>` 恢复），Coordinator 按以下时机主动收口：
+
+- **一次性只读会话（独立 Cross Review、独立 QA、前置调研、方案短评估）**：签收结论并完成必要验真后，**立即**执行 `orca bot chats close <chat-id> --bot '<Bot名>'` 关闭；
+- **批次实施会话**：同批次验收未结束前保留（支持 45 分钟热续接返修）；一旦**该批放行**、**超时/L1 重构已改开新会话替代**，或**阶段收尾确认停写**，立即关闭旧实施会话；
+- **已结单 Worker 释放**：普通 Worker 结单后由 Orca 自动释放（约 2 分钟）；若因 `--keep-open` 或新 worktree `keepOpenByDefault` 保持打开，确认不再续接后立即执行 `orca orchestration worker-release --dispatch <id>` 释放终端（若工作树含未提交/待审改动，只释放终端、保留工作树）；
+- **禁关红线**：严禁关闭仍在运行、待回复、未确认停写或挂着未决审批的会话，也不关闭 Home Chat 与群聊。
+
+### 通用启动 Prompt 模板
+
+发给 Owner 前将尖括号内容替换为真实信息并删去无关项：
+
+```text
+<Coordinator名>，接手《<项目名>》的<阶段名>。先查<母Item/任务卡>最新决定，读<交接入口绝对路径>并核对当前版本与工作占用。上阶段已完成<结果及边界>。本次只完成<本阶段目标>，以<可验证完成标准>为准，暂不做<明确排除项>。按需为参与的专职 Bot 开全新会话，沿用已确认决定与授权范围。<如有影响本阶段的待决项，说明处理方式>。本阶段结束后更新黑板交接记录，汇报结果并给我下一段可直接复制的启动 Prompt，然后停下。
+```
 
 ## 共享群聊场景双轨路由
 

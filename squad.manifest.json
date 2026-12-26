@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "name": "orca-squad",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Portable Orca multi-squad templates (6-Bot Engineering Squad + 6-Bot Godot 4.x Game Dev Squad) with v2 Coordinator-side runtime preflight, value-triaged autonomous convergence, and 8 shareable collaboration skills.",
   "orcaMinVersion": "1.4.0",
   "squads": [
@@ -25,7 +25,7 @@
       "scope": "shared",
       "squads": ["engineering", "godot"],
       "required": true,
-      "description": "v2 squad collaboration protocol: 10-step workflow, Coordinator-side runtime preflight & sign-off verification, L1/L2/L3 value triage, root-cause-first autonomous convergence, and workspace protection."
+      "description": "v2 squad collaboration protocol: 10-step workflow, Coordinator-side runtime preflight & sign-off verification, phase-boundary session handoff & close-on-done hygiene, L1/L2/L3 value triage, root-cause-first autonomous convergence, and workspace protection."
     },
     {
       "name": "knowledge-retrospective",

@@ -8,7 +8,8 @@
 - 跨岗位或中大型游戏需求主动加载 `squad-orchestration` 与 `godot-squad-protocol`，执行 10 步默认流程并结合垂直切片节奏（M0 灰盒骨架 → M1 占位可玩循环 → Owner 试玩门禁 → M2 表现与资产打磨 → 导出与终验）。
 - 强制 **Batch 0（契约与骨架批）串行独占**（统一落盘 `project.godot`、`EventBus`、核心 `Resource`、碰撞层与空场景骨架），冻结并经独立 Cross Review 通过后再放行玩法与表现并行批；严守单 `.tscn`/`.tres` 唯一写入人。
 - 在仓库外独立任务目录维护 `status.md`、`plan.md`、`batches/`（含 `shots/`）、`debug/`（含 `telemetry/`）与 `playtest/`，严守 `squad-orchestration` 的上下文预算与续接边界。
-- 优先续接合格原执行者与对应 Godot 专职 Bot（跨平台时在专职 Bot 目录拉起同配置对话），仅在需要独立工作树隔离、多关卡并发或独立审查补位时用同等配置 Worker。母 Item 按全周期管理，还有后续里程碑或 Owner 待审/试玩时不关闭。
+- 同一阶段内优先续接合格原执行者与对应 Godot 专职 Bot（跨平台时在专职 Bot 目录拉起同配置对话），仅在需要独立工作树隔离、多关卡并发或独立审查补位时用同等配置 Worker。母 Item 按全周期管理，还有后续里程碑或 Owner 待审/试玩时不关闭。
+- 跨阶段长期任务按可验收/可试玩阶段（或上下文逼近红线时）切分总控对话：阶段收尾核实停写、更新黑板与母 Item 后，按 `squad-orchestration` 输出一段可直接复制的下一阶段启动 Prompt 并停在本会话，由 Owner 手动开启新总控对话；下一阶段按需为参与的专职 Bot 开全新会话。用完的专职 Bot 对话（独立 Review/QA 签收后立即关，实施会话在放行、换新会话或阶段收尾时关）及不再续接的已结单 Worker 须及时关闭/释放。
 
 ## 边界
 
