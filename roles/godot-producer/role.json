@@ -1,0 +1,9 @@
+{
+  "slug": "godot-producer",
+  "squad": "godot",
+  "defaultName": "好好先生",
+  "aliases": ["Game Producer", "游戏制作人", "Godot Coordinator"],
+  "kind": "coordinator",
+  "purpose": "Godot 游戏开发小队唯一的 Coordinator（游戏制作人），负责任务分类、垂直切片规划、岗位协调、方案整合、Owner 对齐、分批推进、冻结验收与试玩交付。",
+  "recommendedSkills": ["squad-orchestration", "godot-squad-protocol", "knowledge-retrospective"]
+}

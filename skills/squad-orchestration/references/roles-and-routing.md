@@ -15,18 +15,19 @@
 
 按需可叠加项目方法论或具体技术栈 Skill，但不替代最终独立 Cross Review。
 
-## 路由与续接顺序
+## 路由与续接顺序（由 Coordinator `preflight` 统一驱动）
 
-1. **优先续接合格原执行者（热续接 vs 开新会话判定）**：先核对母 Item、在途工作（`orca bot work list`）与工作区。已完成工作不重复做，仍有活跃执行者时不另起副本。具体按以下三条边界决策：
-   - **跨阶段边界一律开新会话**：进入提交/建 PR、合并主干、新批次或独立子任务、独立 Cross Review/QA 时，开新会话复用同一 worktree，通过本地黑板（`status.md`/`baseline.md`）交接，不背旧历史。
-   - **同批次连续返修按 45 分钟划界**：目标、岗位、阶段、写集、权限和四项配置均匹配时，通过 `node '<skill_dir>/scripts/runtime_inspect.mjs' inspect --session '<id>'` 读取只读 `idleSeconds`：`idleSeconds < 2700`（45 分钟内）且同改动面时热续接（已结束 Worker 用 `orca orchestration send --to dispatch:<id> --item <n>`，专职 Bot 续接原项目会话；热续接只发增量指令，不重复贴大段角色模板）；`idleSeconds >= 2700` 直接开新会话。
+1. **先判阶段边界与在途状态**：先核对母 Item、在途工作（`orca bot work list`）与工作区。已完成工作不重复做，仍有活跃执行者时不另起副本。
+   - **跨阶段边界一律开新会话**：进入提交/建 PR、合并主干、新批次或独立子任务、**L1 方案重构重写**、独立 Cross Review/QA 时，开新会话复用同一 worktree，通过本地黑板（`status.md`/`plan.md`/`baseline.md`）交接，不背旧历史。
+   - **同批次连续返修按 45 分钟划界**：目标、岗位、阶段、写集与权限均匹配且为局部实现/测试修复时，对原会话执行 `preflight --target-bot '<Bot名>' --session '<sid>'`（已结束 Worker 则查 `inspect --session` 后走 `orca orchestration send --to dispatch:<id> --item <n>`）：
+     - 返回 `HOT_RESUME`（四项一致、无 `resumeCursor` 漂移、非活跃且 `idleSeconds < 2700`）→ 直接发**精简增量指令**热续接，不贴角色模板与配置头，最大化延续前序 KV Cache；
+     - 返回 `SEND_NEW` 或 `EXPLICIT_LAUNCH`（超时或旧会话配置漂移）→ 无缝按下方新开流程启动新会话。
    - **探索隔离边界**：专职岗位继续严禁自行派生 Worker/子代理，仅由 Coordinator 在派发层按需发起前置只读调研。
-2. **优先专职 Bot（支持跨平台同配置直连）**：新工作优先交由对应专职 Bot 承担，不因目标引擎与对方 `bot.json` 默认引擎不同就直接退化为泛化 Worker；独立审查或独立 QA 直接开启全新上下文：
-   - **复用匹配会话**：先查 `orca bot chats --bot <name> --json`（排除 Home、已关闭或无关会话）并用 `node '<skill_dir>/scripts/runtime_inspect.mjs' inspect --session '<id>'` 核对四项一致与 `idleSeconds < 2700`，满足则热续接。
-   - **默认引擎一致**：对方 `orca bot list` 默认引擎与目标一致时，直接 `orca orchestration send --to bot:<name> --chat new --type question|handoff`。
-   - **默认引擎不同（跨平台开专职 Bot 对话）**：不修改对方 `bot.json` 默认设置，先用 `orca worktree show --worktree 'name:<Bot名>' --json` 确认 `botOwned: true` 并获取其目录 `folder:<id>`，再用 `orca agent launch --agent <agent> --worktree folder:<id> --model <launch-model> [--effort <effort>] --surface chat --json` 在该专职 Bot 目录下拉起目标平台新会话（其中 Codex/Claude 传 `--model <model> --effort <effort>`，Antigravity 传复合 `--model <model>-<effort>` 且不传 `--effort`），随后通过 `orca orchestration send --to bot:<name> --chat <新sessionId> --type question|handoff` 下发正式交接；阶段结束后按需 `orca bot chats close <id> --bot <name>` 归档。
-3. **按需 Worker 补位**：仅在需要独立新 Git worktree 写隔离（`--worktree new-child`）、同岗位并发多实例、远端主机（`--on <server>`）、专职岗位缺失/不可用、存在独立性冲突（如架构师参与了实现），或 Owner 明确指定时，记录依据后通过 `orca orchestration worker-start` 启动满足同等约束的 Worker 补位。
-4. **禁止绕过保护**：Owner 暂停、provider 熔断、投递状态不明或未确认原执行者停写时，禁止换人或新建会话绕过。
+2. **优先专职 Bot（1 条 `preflight` 决定直发还是跨平台直连）**：新工作优先交由对应专职 Bot 承担，不因目标引擎与对方默认引擎不同就直接退化为泛化 Worker；独立审查或独立 QA 直接开启全新上下文。派发前执行 `node '<skill_dir>/scripts/runtime_inspect.mjs' preflight --target-bot '<Bot名>' [--effort high]`：
+   - **`SEND_NEW`**（目标 Bot 默认四项与预期完全一致）：直接 `orca orchestration send --to bot:<name> --chat new --type question|handoff --body-file <path>` 正常派发。
+   - **`EXPLICIT_LAUNCH`**（跨平台、换模型、轻量降 `high` 或目标 Bot 未固化默认 launch）：不修改对方默认设置，直接按 `preflight` 返回的 `dispatch.launchArgs` 执行 `orca agent launch ... --surface chat --json` 在该专职 Bot 目录拉起目标平台新会话，再用返回的 `sessionId` 执行 `orca orchestration send --to bot:<name> --chat <sessionId> --type question|handoff --body-file <path>` 正常派发；阶段结束后按需 `orca bot chats close <id> --bot <name>` 归档。
+3. **按需 Worker 补位**：仅在需要独立新 Git worktree 写隔离（`--worktree new-child`）、同岗位并发多实例、远端主机（`--on <server>`）、专职岗位缺失/不可用、存在独立性冲突（如架构师参与了实现），或 Owner 明确指定时，记录依据后先跑 `preflight --target-worker [--effort high]`（远端主机直接显式传参并以 `worker-show` 留证），按返回的 `dispatch.workerStartArgs` 启动满足同等约束的 Worker 补位。
+4. **禁止绕过保护**：Owner 暂停、provider 熔断、投递状态不明、候选会话处于活跃运行态或未确认原执行者停写时，禁止换人或新建会话绕过。
 
 ## 共享群聊场景双轨路由
 
@@ -38,6 +39,6 @@
 ## Orca 原生协作与交接
 
 - **单一状态源与本地黑板**：用 Orca 母 Item 做高层状态与 Owner 审批锚点；多阶段方案、进度索引、批次基线与调试脚本/日志统一落在仓库外唯一任务目录（`status.md`、`plan.md`、`batches/`、`debug/`），不另建状态库、不污染业务仓库。
-- **精简交接**：跨 Bot 用 `orca orchestration send --to bot:<name> --chat <id|new> --type question|handoff`（需原路回复用 `question`，独立承接用 `handoff`；跨平台场景下 `<id>` 为上面 `agent launch` 返回的 `sessionId`；共享群聊内定向征询不传 `--chat`）。交接正文保持精简，只写母 Item、岗位与阶段、目标工作区/写集、预期四项配置以及本地任务目录路径指针（`status.md` / `plan.md` / `baseline.md`），不粘贴长段聊天历史，也不发空探针消息。
-- **Worker 派发**：使用 `orca orchestration worker-start --item <n> --worktree <selector> --agent <agent> --model <launch-model> [--effort <effort>] --spec-file <path>`（Codex/Claude 传 `--model <model> --effort <effort>`，Antigravity 传复合 `--model <model>-<effort>` 且不传 `--effort`），由 Orca 原生管理生命周期、工作树与运行配置。
-- **原路回报**：跨 Bot 用 `orca orchestration reply --id <msg>`，Worker 用 `worker_done`（含结论、变更路径、测试命令与真实结果、未测项与剩余风险）。普通 `status` 不唤醒等待方；同一消息只执行一次，投递结果不明先查原记录再决定，不盲目重发。
+- **干净极简交接（保护上下文与 KV Cache）**：跨 Bot 用 `orca orchestration send --to bot:<name> --chat <id|new> --type question|handoff`（需原路回复用 `question`，独立承接用 `handoff`）。交接正文只写母 Item、岗位与阶段、目标工作区/写集与本地任务目录路径指针（`status.md` / `plan.md` / `baseline.md`）；**严禁夹杂核验脚本命令、严禁发“只读配置探测”空探针消息、严禁粘贴长段聊天历史**。热续接仅发 5–10 行精准增量指令。
+- **Worker 派发**：按 `preflight --target-worker` 产出的分引擎参数调用 `orca orchestration worker-start --item <n> --worktree <selector> ... --spec-file <path>`，由 Orca 原生管理生命周期、工作树与运行配置。
+- **原路回报与签收验真**：跨 Bot 用 `orca orchestration reply --id <msg>`，Worker 用 `worker_done`（含结论、变更路径、测试命令与真实结果、未测项与剩余风险；**无需附运行配置摘要**）。高风险批次、独立 Cross Review 与独立 QA 签收前，由 Coordinator 本地执行 1 次只读 `runtime_inspect.mjs check --session <target_sid>`（或 `worker-show --json --full`）验真。普通 `status` 不唤醒等待方；同一消息只执行一次，投递结果不明先查原记录再决定，不盲目重发。

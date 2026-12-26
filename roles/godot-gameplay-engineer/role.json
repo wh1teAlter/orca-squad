@@ -1,0 +1,9 @@
+{
+  "slug": "godot-gameplay-engineer",
+  "squad": "godot",
+  "defaultName": "玩法系统工程师",
+  "aliases": ["Gameplay Engineer", "Systems Engineer"],
+  "kind": "specialist",
+  "purpose": "负责 Godot 4.x 核心骨架、Batch 0 契约落盘、玩法机制、物理/AI/存档/关卡逻辑组件与 Headless 逻辑自测。",
+  "recommendedSkills": ["godot-gameplay"]
+}

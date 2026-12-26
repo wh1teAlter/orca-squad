@@ -3,6 +3,7 @@
  * Read-only local Orca runtime configuration inspector (codex / antigravity / claude).
  * Requires Node.js 22.5+ (Node 24 recommended) with built-in node:sqlite.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,8 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 export const FIELDS = ['agent', 'provider', 'model', 'effort'];
+export const DEFAULT_HOT_RESUME_MAX_IDLE_SECONDS = 2700;
 const UNRESOLVED = new Set(['', 'default', 'inherit', 'auto', 'unknown', 'null', 'none']);
 const ANTIGRAVITY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const SUPPORTED_AGENTS = new Set(['codex', 'antigravity', 'claude']);
+const SAFE_PROFILE_ID_RE = /^[A-Za-z0-9._-]+$/;
 const CODEX_META_KINDS = new Set(['session_meta', 'turn_context']);
 const CODEX_EVENT_KINDS = new Set(['task_started', 'task_complete', 'turn_aborted']);
 const CODEX_SOURCES = new Set(['cli', 'vscode', 'exec']);
@@ -239,11 +243,35 @@ function expandHome(rawPath) {
   return rawPath;
 }
 
+export function orcaSupportDir(env = process.env) {
+  if (Object.prototype.hasOwnProperty.call(env, 'ORCA_APP_SUPPORT_DIR') && env.ORCA_APP_SUPPORT_DIR !== undefined) {
+    return expandHome(env.ORCA_APP_SUPPORT_DIR);
+  }
+  return path.join(os.homedir(), 'Library/Application Support/orca');
+}
+
 export function databasePath(env = process.env) {
   if (Object.prototype.hasOwnProperty.call(env, 'ORCA_AGENT_SESSION_DB') && env.ORCA_AGENT_SESSION_DB !== undefined) {
     return expandHome(env.ORCA_AGENT_SESSION_DB);
   }
-  return path.join(os.homedir(), 'Library/Application Support/orca/agent-session-domain.db');
+  return path.join(orcaSupportDir(env), 'agent-session-domain.db');
+}
+
+export function profileDatabasePath(env = process.env) {
+  if (Object.prototype.hasOwnProperty.call(env, 'ORCA_PROFILE_STATE_DB') && env.ORCA_PROFILE_STATE_DB !== undefined) {
+    return expandHome(env.ORCA_PROFILE_STATE_DB);
+  }
+  const supportDir = orcaSupportDir(env);
+  const indexPath = path.join(supportDir, 'orca-profile-index.json');
+  requireCond(fs.existsSync(indexPath), 'Orca profile index not found');
+  const index = loadsStrict(fs.readFileSync(indexPath, 'utf8'));
+  requireCond(isPlainObject(index), 'Malformed Orca profile index');
+  const activeId = index.activeProfileId;
+  requireCond(
+    typeof activeId === 'string' && SAFE_PROFILE_ID_RE.test(activeId) && activeId !== '.' && activeId !== '..',
+    'Invalid active Orca profile ID',
+  );
+  return path.join(supportDir, 'profiles', activeId, 'profile-state.db');
 }
 
 function channelRequiredProviders(env = process.env) {
@@ -535,6 +563,24 @@ function validEpochMs(value) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 }
 
+function readSessionRecord(target, dbPath) {
+  requireCond(path.isAbsolute(dbPath), 'Database path must be absolute');
+  let row;
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 2000');
+    row = db.prepare('SELECT record_json FROM agent_session_records WHERE session_id = ?').get(target);
+  } finally {
+    db.close();
+  }
+  if (!row || typeof row.record_json !== 'string') {
+    return null;
+  }
+  const rec = loadsStrict(row.record_json);
+  requireCond(isPlainObject(rec), 'Malformed Orca session record');
+  return rec;
+}
+
 export function inspectSession(sid = undefined, options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
@@ -548,18 +594,8 @@ export function inspectSession(sid = undefined, options = {}) {
   const isSelf = sid === undefined || sid === null || (envSid !== undefined && sid === envSid);
   const target = sessionIdent(sid !== undefined && sid !== null ? sid : envSid);
 
-  let row;
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    db.exec('PRAGMA busy_timeout = 2000');
-    row = db.prepare('SELECT record_json FROM agent_session_records WHERE session_id = ?').get(target);
-  } finally {
-    db.close();
-  }
-
-  requireCond(Boolean(row) && typeof row.record_json === 'string', 'Orca session not found');
-  const rec = loadsStrict(row.record_json);
-  requireCond(isPlainObject(rec), 'Malformed Orca session record');
+  const rec = readSessionRecord(target, dbPath);
+  requireCond(rec !== null, 'Orca session not found');
 
   const location = isPlainObject(rec.location) ? rec.location : {};
   requireCond(location.executionHostId === 'local', 'Remote host is not supported');
@@ -595,11 +631,467 @@ export function checkSession(expected, sid = undefined, options = {}) {
   return { status: 'MATCH', actual };
 }
 
+function parseTomlStringValue(raw) {
+  const s = raw.trim();
+  if (s.startsWith('"')) {
+    let i = 1;
+    while (i < s.length) {
+      const ch = s.charCodeAt(i);
+      if (ch === 0x5c) {
+        i += 2;
+        continue;
+      }
+      if (ch === 0x22) {
+        const rest = s.slice(i + 1).trim();
+        requireCond(rest === '' || rest.startsWith('#'), 'Malformed TOML model_provider value');
+        return JSON.parse(s.slice(0, i + 1));
+      }
+      i += 1;
+    }
+    throw new Block('Unterminated TOML model_provider string');
+  }
+  if (s.startsWith('\'')) {
+    const end = s.indexOf('\'', 1);
+    requireCond(end > 0, 'Unterminated TOML model_provider string');
+    const rest = s.slice(end + 1).trim();
+    requireCond(rest === '' || rest.startsWith('#'), 'Malformed TOML model_provider value');
+    return s.slice(1, end);
+  }
+  throw new Block('Invalid TOML model_provider syntax');
+}
+
+export function readCodexConfigProvider(codexHome) {
+  const cfgPath = path.join(codexHome, 'config.toml');
+  if (!fs.existsSync(cfgPath)) {
+    return 'openai';
+  }
+  const text = fs.readFileSync(cfgPath, 'utf8');
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    // Top-level keys only: stop at the first [table] section.
+    if (line.startsWith('[')) break;
+    const match = /^model_provider\s*=\s*(.+)$/.exec(line);
+    if (match) {
+      return pinned(parseTomlStringValue(match[1]), 'codex model_provider');
+    }
+  }
+  return 'openai';
+}
+
+function readOrcaAccounts(env = process.env) {
+  const cmd = env.ORCA_CLI_COMMAND || 'orca';
+  let stdout;
+  try {
+    stdout = execFileSync(cmd, ['account', 'list', '--json'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    throw new Block(`Unable to query Orca active accounts (${err?.code || 'cli_error'})`);
+  }
+  const parsed = loadsStrict(stdout);
+  requireCond(isPlainObject(parsed) && parsed.ok === true && isPlainObject(parsed.result), 'Malformed Orca account list');
+  return parsed.result;
+}
+
+function resolveActiveAccountContext(agent, accounts, options = {}) {
+  const env = options.env ?? process.env;
+  const supportDir = options.supportDir ?? orcaSupportDir(env);
+  requireCond(isPlainObject(accounts), 'Missing Orca account state');
+
+  if (agent === 'antigravity') {
+    const agy = accounts.antigravity;
+    requireCond(isPlainObject(agy), 'Missing Antigravity account state');
+    requireCond(agy.agyInstalled !== false, 'Antigravity CLI is not installed');
+    requireCond(agy.chatUsesAgy === true, 'Antigravity chat backend is not enabled');
+    requireCond(agy.chatAgySignedOut !== true, 'Antigravity account is signed out');
+    const hasAuth = Boolean(agy.activeAccountId)
+      || (isPlainObject(agy.currentAccount) && agy.currentAccount.identityKnown === true);
+    requireCond(hasAuth, 'No active Antigravity account');
+    return { provider: 'agy-login', codexHome: null };
+  }
+
+  if (agent === 'codex') {
+    const codex = accounts.codex;
+    requireCond(isPlainObject(codex), 'Missing Codex account state');
+    const byRuntime = isPlainObject(codex.activeAccountIdsByRuntime) ? codex.activeAccountIdsByRuntime : {};
+    const activeId = byRuntime.host ?? codex.activeAccountId ?? null;
+    let codexHome;
+    if (activeId !== null && activeId !== undefined) {
+      codexHome = path.join(supportDir, 'codex-accounts', ident(activeId), 'home');
+    } else {
+      const sysDef = isPlainObject(codex.systemDefault) ? codex.systemDefault : {};
+      requireCond(sysDef.hasAuth !== false, 'Codex system default account is not authenticated');
+      codexHome = options.defaultCodexHome ?? path.join(os.homedir(), '.codex');
+    }
+    return { provider: readCodexConfigProvider(codexHome), codexHome };
+  }
+
+  if (agent === 'claude') {
+    const claude = accounts.claude;
+    requireCond(isPlainObject(claude), 'Missing Claude account state');
+    const byRuntime = isPlainObject(claude.activeAccountIdsByRuntime) ? claude.activeAccountIdsByRuntime : {};
+    const activeId = byRuntime.host ?? claude.activeAccountId ?? null;
+    if (activeId !== null && activeId !== undefined) {
+      return { provider: pinned(String(activeId), 'claude active account'), codexHome: null };
+    }
+    return { provider: 'system', codexHome: null };
+  }
+
+  throw new Block(`Unsupported agent adapter: ${agent}`);
+}
+
+export function resolveActiveProvider(agent, accounts, options = {}) {
+  return resolveActiveAccountContext(agent, accounts, options).provider;
+}
+
+function parseBotDefaultConfig(bot) {
+  const agent = typeof bot.agent === 'string' && SUPPORTED_AGENTS.has(bot.agent) ? bot.agent : null;
+  const launch = isPlainObject(bot.launch) ? bot.launch : {};
+  const launchOpts = isPlainObject(launch.options) ? launch.options : {};
+  let model = null;
+  let effort = null;
+
+  const rawModel = typeof launch.model === 'string' ? launch.model : null;
+  const rawEffort = typeof launchOpts.effort === 'string' ? launchOpts.effort : null;
+
+  if (rawModel && rawEffort) {
+    try {
+      model = pinned(rawModel, 'bot launch model');
+      effort = pinned(rawEffort, 'bot launch effort');
+    } catch {
+      model = null;
+      effort = null;
+    }
+  } else if (rawModel && agent === 'antigravity') {
+    try {
+      const parsed = splitCompoundModel(rawModel, 'Invalid compound model');
+      model = parsed.model;
+      effort = parsed.effort;
+    } catch {
+      model = null;
+      effort = null;
+    }
+  }
+
+  return {
+    agent,
+    model,
+    effort,
+    complete: Boolean(agent && model && effort),
+  };
+}
+
+function readBotRecord(targetBot, options = {}) {
+  const env = options.env ?? process.env;
+  const profileDb = options.profileDbPath ?? profileDatabasePath(env);
+  requireCond(path.isAbsolute(profileDb), 'Profile database path must be absolute');
+  requireCond(fs.existsSync(profileDb), 'Orca profile database not found');
+
+  const queryName = targetBot.startsWith('bot:') ? targetBot.slice(4) : targetBot;
+  requireCond(queryName.length > 0, 'Target bot name is empty');
+
+  let row;
+  const db = new DatabaseSync(profileDb, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout = 2000');
+    row = db.prepare('SELECT payload FROM profile_state_documents WHERE domain = ?').get('bots');
+  } finally {
+    db.close();
+  }
+  requireCond(Boolean(row) && typeof row.payload === 'string', 'Orca bots configuration not found');
+  const bots = loadsStrict(row.payload);
+  requireCond(Array.isArray(bots), 'Malformed Orca bots configuration');
+
+  const matches = bots.filter((b) => isPlainObject(b) && (b.name === queryName || b.id === queryName));
+  requireCond(matches.length > 0, `Target bot not found: ${queryName}`);
+  requireCond(matches.length === 1, `Ambiguous target bot: ${queryName}`);
+
+  const bot = matches[0];
+  requireCond(bot.paused !== true, `Target bot is paused: ${bot.name}`);
+  const folder = typeof bot.folderWorkspaceId === 'string' && bot.folderWorkspaceId.length > 0
+    ? `folder:${bot.folderWorkspaceId}`
+    : null;
+  const defaultConfig = parseBotDefaultConfig(bot);
+
+  return {
+    id: bot.id,
+    name: bot.name,
+    folder,
+    defaultConfig,
+  };
+}
+
+function buildEngineLaunchFlags(expected) {
+  if (expected.agent === 'antigravity') {
+    requireCond(ANTIGRAVITY_EFFORTS.has(expected.effort), `Unsupported Antigravity effort: ${expected.effort}`);
+    const dash = expected.model.lastIndexOf('-');
+    const trailing = dash > 0 ? expected.model.slice(dash + 1) : '';
+    requireCond(
+      !ANTIGRAVITY_EFFORTS.has(trailing),
+      `Antigravity --model must be a base model ID without -${trailing} suffix`,
+    );
+    return ['--agent', 'antigravity', '--model', `${expected.model}-${expected.effort}`];
+  }
+  return ['--agent', expected.agent, '--model', expected.model, '--effort', expected.effort];
+}
+
+function resolveExpectedConfig(params, options) {
+  const env = options.env ?? process.env;
+  const explicitAll = FIELDS.every((k) => params[k] !== undefined && params[k] !== null);
+  let expected;
+  let self = null;
+
+  if (explicitAll) {
+    expected = Object.fromEntries(FIELDS.map((k) => [k, params[k]]));
+  } else {
+    self = inspectSession(undefined, options);
+    if (params.agent !== undefined && params.agent !== self.agent) {
+      const missing = ['provider', 'model', 'effort'].filter((k) => params[k] === undefined || params[k] === null);
+      requireCond(
+        missing.length === 0,
+        `Cross-engine preflight requires explicit ${missing.map((k) => `--${k}`).join(', ')}`,
+      );
+    }
+    expected = {
+      agent: params.agent ?? self.agent,
+      provider: params.provider ?? self.provider,
+      model: params.model ?? self.model,
+      effort: params.effort ?? self.effort,
+    };
+  }
+
+  for (const key of FIELDS) {
+    expected[key] = pinned(expected[key], `expected ${key}`);
+  }
+  requireCond(SUPPORTED_AGENTS.has(expected.agent), `Unsupported target agent: ${expected.agent}`);
+  if (expected.agent === 'antigravity') {
+    requireCond(ANTIGRAVITY_EFFORTS.has(expected.effort), `Unsupported Antigravity effort: ${expected.effort}`);
+  }
+  requireCond(
+    !channelRequiredProviders(env).has(expected.provider.toLowerCase()) || expected.model.includes('/'),
+    'Missing required channel prefix',
+  );
+
+  return { expected, self };
+}
+
+export function preflightDispatch(params, options = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const dbPath = options.dbPath ?? databasePath(env);
+  const maxIdleSeconds = params.maxIdleSeconds ?? DEFAULT_HOT_RESUME_MAX_IDLE_SECONDS;
+
+  requireCond(platform === 'darwin', 'Only local macOS Orca is supported');
+  requireCond(
+    Number.isInteger(maxIdleSeconds) && maxIdleSeconds >= 0,
+    'maxIdleSeconds must be a non-negative integer',
+  );
+  const hasBot = typeof params.targetBot === 'string' && params.targetBot.length > 0;
+  const hasWorker = params.targetWorker === true;
+  requireCond(hasBot !== hasWorker, 'Specify exactly one of --target-bot or --target-worker');
+
+  if (params.session !== undefined && params.session !== null) {
+    requireCond(hasBot, '--session can only be used with --target-bot');
+    sessionIdent(params.session);
+    requireCond(!isGroupSession(params.session), 'Cannot hot-resume a shared group chat session');
+  }
+
+  const { expected } = resolveExpectedConfig(params, options);
+  const getAccounts = options.getAccountState ?? (() => readOrcaAccounts(env));
+
+  if (hasWorker) {
+    const activeCtx = resolveActiveAccountContext(expected.agent, getAccounts(), options);
+    requireCond(
+      activeCtx.provider === expected.provider,
+      `Active ${expected.agent} provider mismatch (expected ${expected.provider}, actual ${activeCtx.provider})`,
+    );
+    return {
+      status: 'READY',
+      action: 'WORKER_START',
+      expected,
+      activeProvider: activeCtx.provider,
+      dispatch: {
+        workerStartArgs: ['orchestration', 'worker-start', ...buildEngineLaunchFlags(expected)],
+      },
+    };
+  }
+
+  const bot = readBotRecord(params.targetBot, options);
+  const activeCtx = resolveActiveAccountContext(expected.agent, getAccounts(), options);
+  requireCond(
+    activeCtx.provider === expected.provider,
+    `Active ${expected.agent} provider mismatch (expected ${expected.provider}, actual ${activeCtx.provider})`,
+  );
+
+  let resumeDecision = null;
+
+  if (params.session !== undefined && params.session !== null) {
+    const rawRec = readSessionRecord(params.session, dbPath);
+    if (rawRec !== null) {
+      const recWorkspace = isPlainObject(rawRec.location) ? rawRec.location.workspaceId : null;
+      if (bot.folder && typeof recWorkspace === 'string' && recWorkspace.length > 0 && recWorkspace !== bot.folder) {
+        throw new Block(`Candidate session belongs to a different workspace (${recWorkspace}, expected ${bot.folder})`);
+      }
+      // Guard active sessions before inspectSession so malformed/drifted active sessions cannot fail open.
+      if (isPlainObject(rawRec.lastTurn) && rawRec.lastTurn.state === 'open') {
+        throw new Block(`Candidate session is currently active: ${params.session}`);
+      }
+    }
+
+    let inspected = null;
+    let inspectError = null;
+    try {
+      inspected = inspectSession(params.session, options);
+    } catch (err) {
+      inspectError = err instanceof Error ? err.message : String(err);
+    }
+
+    if (inspected !== null) {
+      if (inspected.active) {
+        throw new Block(`Candidate session is currently active: ${params.session}`);
+      }
+      let codexHomeMismatchReason = null;
+      if (expected.agent === 'codex' && inspected.agent === 'codex' && rawRec !== null) {
+        const acctHomeObj = isPlainObject(rawRec.accountHome) ? rawRec.accountHome : {};
+        const candCodexHome = typeof acctHomeObj.path === 'string' && acctHomeObj.path.length > 0
+          ? acctHomeObj.path
+          : (options.defaultCodexHome ?? path.join(os.homedir(), '.codex'));
+        if (activeCtx.codexHome && path.resolve(candCodexHome) !== path.resolve(activeCtx.codexHome)) {
+          codexHomeMismatchReason = 'Candidate Codex session belongs to a different account home';
+        } else {
+          try {
+            const liveHomeProvider = readCodexConfigProvider(candCodexHome);
+            if (liveHomeProvider !== expected.provider) {
+              codexHomeMismatchReason = `Candidate Codex config.toml provider mismatch (${liveHomeProvider})`;
+            }
+          } catch (err) {
+            codexHomeMismatchReason = err instanceof Error ? err.message : String(err);
+          }
+        }
+      }
+      const mismatches = FIELDS.filter((k) => inspected[k] !== expected[k]);
+      if (
+        codexHomeMismatchReason === null
+        && mismatches.length === 0
+        && inspected.idleSeconds !== null
+        && inspected.idleSeconds < maxIdleSeconds
+      ) {
+        return {
+          status: 'READY',
+          action: 'HOT_RESUME',
+          expected,
+          activeProvider: activeCtx.provider,
+          target: {
+            kind: 'bot',
+            name: bot.name,
+            id: bot.id,
+            folder: bot.folder,
+            session: params.session,
+          },
+          session: {
+            idleSeconds: inspected.idleSeconds,
+            active: false,
+            lastTurnAt: inspected.lastTurnAt,
+          },
+          dispatch: {
+            sendArgs: ['orchestration', 'send', '--to', `bot:${bot.name}`, '--chat', params.session],
+          },
+        };
+      }
+      if (codexHomeMismatchReason !== null) {
+        resumeDecision = {
+          eligible: false,
+          session: params.session,
+          reason: codexHomeMismatchReason,
+        };
+      } else if (mismatches.length > 0) {
+        resumeDecision = {
+          eligible: false,
+          session: params.session,
+          reason: `Config mismatch on ${mismatches.join(', ')}`,
+        };
+      } else {
+        resumeDecision = {
+          eligible: false,
+          session: params.session,
+          reason: inspected.idleSeconds === null
+            ? 'Unknown idle time'
+            : `Idle ${inspected.idleSeconds}s >= ${maxIdleSeconds}s`,
+        };
+      }
+    } else {
+      resumeDecision = {
+        eligible: false,
+        session: params.session,
+        reason: inspectError || 'Session unavailable',
+      };
+    }
+  }
+
+  const defaultMatches = bot.defaultConfig.complete
+    && bot.defaultConfig.agent === expected.agent
+    && bot.defaultConfig.model === expected.model
+    && bot.defaultConfig.effort === expected.effort;
+
+  if (defaultMatches) {
+    return {
+      status: 'READY',
+      action: 'SEND_NEW',
+      expected,
+      activeProvider: activeCtx.provider,
+      target: {
+        kind: 'bot',
+        name: bot.name,
+        id: bot.id,
+        folder: bot.folder,
+        defaultConfig: {
+          agent: bot.defaultConfig.agent,
+          model: bot.defaultConfig.model,
+          effort: bot.defaultConfig.effort,
+        },
+      },
+      ...(resumeDecision ? { resumeDecision } : {}),
+      dispatch: {
+        sendArgs: ['orchestration', 'send', '--to', `bot:${bot.name}`, '--chat', 'new'],
+      },
+    };
+  }
+
+  requireCond(Boolean(bot.folder), `Missing folder workspace ID for bot: ${bot.name}`);
+  return {
+    status: 'READY',
+    action: 'EXPLICIT_LAUNCH',
+    expected,
+    activeProvider: activeCtx.provider,
+    target: {
+      kind: 'bot',
+      name: bot.name,
+      id: bot.id,
+      folder: bot.folder,
+      defaultConfig: {
+        agent: bot.defaultConfig.agent,
+        model: bot.defaultConfig.model,
+        effort: bot.defaultConfig.effort,
+      },
+    },
+    ...(resumeDecision ? { resumeDecision } : {}),
+    dispatch: {
+      launchArgs: ['agent', 'launch', ...buildEngineLaunchFlags(expected), '--worktree', bot.folder, '--surface', 'chat', '--json'],
+      sendArgsTemplate: ['orchestration', 'send', '--to', `bot:${bot.name}`, '--chat', '<sessionId>'],
+    },
+  };
+}
+
 function usage() {
   return [
     'Usage:',
     '  runtime_inspect.mjs inspect [--session <session_id>]',
     '  runtime_inspect.mjs check --agent <agent> --provider <provider> --model <model> --effort <effort> [--session <session_id>]',
+    '  runtime_inspect.mjs preflight --target-bot <name> [--session <session_id>] [--agent <agent>] [--provider <provider>] [--model <model>] [--effort <effort>] [--max-idle <sec>]',
+    '  runtime_inspect.mjs preflight --target-worker [--agent <agent>] [--provider <provider>] [--model <model>] [--effort <effort>]',
   ].join('\n');
 }
 
@@ -614,26 +1106,41 @@ function main(argv = process.argv.slice(2)) {
   }
 
   const action = argv[0];
-  if (action !== 'inspect' && action !== 'check') {
+  if (action !== 'inspect' && action !== 'check' && action !== 'preflight') {
     console.error(`Unknown action: ${action}\n${usage()}`);
     process.exit(2);
   }
 
   let parsed;
   try {
-    const cliOptions = action === 'inspect'
-      ? {
-          session: { type: 'string' },
-          help: { type: 'boolean', short: 'h' },
-        }
-      : {
-          agent: { type: 'string' },
-          provider: { type: 'string' },
-          model: { type: 'string' },
-          effort: { type: 'string' },
-          session: { type: 'string' },
-          help: { type: 'boolean', short: 'h' },
-        };
+    let cliOptions;
+    if (action === 'inspect') {
+      cliOptions = {
+        session: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      };
+    } else if (action === 'check') {
+      cliOptions = {
+        agent: { type: 'string' },
+        provider: { type: 'string' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        session: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      };
+    } else {
+      cliOptions = {
+        'target-bot': { type: 'string' },
+        'target-worker': { type: 'boolean' },
+        session: { type: 'string' },
+        agent: { type: 'string' },
+        provider: { type: 'string' },
+        model: { type: 'string' },
+        effort: { type: 'string' },
+        'max-idle': { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      };
+    }
     parsed = parseArgs({ args: argv.slice(1), options: cliOptions, allowPositionals: false, strict: true });
   } catch (err) {
     console.error(`${err.message}\n${usage()}`);
@@ -651,13 +1158,43 @@ function main(argv = process.argv.slice(2)) {
     return;
   }
 
-  const missing = FIELDS.filter((k) => parsed.values[k] === undefined);
-  if (missing.length > 0) {
-    console.error(`Missing required options: ${missing.map((k) => `--${k}`).join(', ')}\n${usage()}`);
+  if (action === 'check') {
+    const missing = FIELDS.filter((k) => parsed.values[k] === undefined);
+    if (missing.length > 0) {
+      console.error(`Missing required options: ${missing.map((k) => `--${k}`).join(', ')}\n${usage()}`);
+      process.exit(2);
+    }
+    const expected = Object.fromEntries(FIELDS.map((k) => [k, parsed.values[k]]));
+    const out = checkSession(expected, parsed.values.session);
+    console.log(JSON.stringify(out));
+    return;
+  }
+
+  const targetBot = parsed.values['target-bot'];
+  const targetWorker = parsed.values['target-worker'] === true;
+  if (Boolean(targetBot) === targetWorker) {
+    console.error(`Specify exactly one of --target-bot or --target-worker\n${usage()}`);
     process.exit(2);
   }
-  const expected = Object.fromEntries(FIELDS.map((k) => [k, parsed.values[k]]));
-  const out = checkSession(expected, parsed.values.session);
+  let maxIdleSeconds;
+  if (parsed.values['max-idle'] !== undefined) {
+    if (!/^\d+$/.test(parsed.values['max-idle'])) {
+      console.error(`Invalid --max-idle value: ${parsed.values['max-idle']}\n${usage()}`);
+      process.exit(2);
+    }
+    maxIdleSeconds = Number.parseInt(parsed.values['max-idle'], 10);
+  }
+
+  const out = preflightDispatch({
+    targetBot,
+    targetWorker,
+    session: parsed.values.session,
+    agent: parsed.values.agent,
+    provider: parsed.values.provider,
+    model: parsed.values.model,
+    effort: parsed.values.effort,
+    maxIdleSeconds,
+  });
   console.log(JSON.stringify(out));
 }
 

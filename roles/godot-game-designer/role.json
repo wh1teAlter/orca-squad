@@ -1,0 +1,9 @@
+{
+  "slug": "godot-game-designer",
+  "squad": "godot",
+  "defaultName": "游戏策划",
+  "aliases": ["Game Designer", "GD"],
+  "kind": "specialist",
+  "purpose": "负责 Godot 游戏的 GDD、核心循环、玩法机制、状态流转、操作手感指标、数值经济表与可验证的三分类 Game AT。",
+  "recommendedSkills": ["godot-game-design"]
+}

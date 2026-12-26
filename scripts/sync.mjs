@@ -26,6 +26,10 @@ function expand(raw) {
   return path.resolve(raw);
 }
 
+function hasNonEmptyDir(cfg) {
+  return Boolean(cfg && typeof cfg.dir === 'string' && cfg.dir.trim().length > 0);
+}
+
 function walkFilesSorted(dir) {
   const results = [];
   function walk(cur) {
@@ -79,13 +83,97 @@ export function unrenderSoul(text, defaultName, cfg = {}) {
   return out;
 }
 
-function collectPairs(manifest, mapping) {
+export function resolveActiveSquads(manifest, mapping = {}) {
+  const validSquadIds = Array.isArray(manifest.squads)
+    ? new Set(manifest.squads.map((sq) => sq.id))
+    : null;
+
+  if (Object.prototype.hasOwnProperty.call(mapping, 'enabledSquads') && mapping.enabledSquads !== undefined) {
+    if (!Array.isArray(mapping.enabledSquads) || mapping.enabledSquads.length === 0) {
+      throw new Error('mapping.enabledSquads must be a non-empty array of squad IDs when specified');
+    }
+    const active = new Set();
+    for (const rawId of mapping.enabledSquads) {
+      if (typeof rawId !== 'string' || !rawId.trim()) {
+        throw new Error(`Invalid squad ID in mapping.enabledSquads: ${JSON.stringify(rawId)}`);
+      }
+      const sqId = rawId.trim();
+      if (validSquadIds && !validSquadIds.has(sqId)) {
+        throw new Error(`Unknown squad in mapping.enabledSquads: ${JSON.stringify(sqId)}`);
+      }
+      active.add(sqId);
+    }
+    return active;
+  }
+
+  const derived = new Set();
+  const roleMap = mapping.roles || {};
+  for (const role of manifest.roles || []) {
+    const cfg = roleMap[role.slug];
+    if (hasNonEmptyDir(cfg) && role.squad) {
+      derived.add(role.squad);
+    }
+  }
+  return derived;
+}
+
+export function resolveTargetSkills(manifest, mapping = {}) {
+  const allSkills = Array.isArray(manifest.skills) ? manifest.skills : [];
+  const byName = new Map(allSkills.map((sk) => [sk.name, sk]));
+
+  if (Object.prototype.hasOwnProperty.call(mapping, 'skills') && mapping.skills !== undefined) {
+    if (!Array.isArray(mapping.skills)) {
+      throw new Error('mapping.skills must be an array of skill names when specified');
+    }
+    const out = [];
+    const seen = new Set();
+    for (const rawName of mapping.skills) {
+      if (typeof rawName !== 'string' || !byName.has(rawName)) {
+        throw new Error(`Unknown skill in mapping.skills: ${JSON.stringify(rawName)}`);
+      }
+      if (!seen.has(rawName)) {
+        seen.add(rawName);
+        out.push(byName.get(rawName));
+      }
+    }
+    return out;
+  }
+
+  const activeSquads = resolveActiveSquads(manifest, mapping);
+  if (activeSquads.size === 0) {
+    return allSkills;
+  }
+
+  return allSkills.filter(
+    (sk) => !Array.isArray(sk.squads)
+      || sk.squads.length === 0
+      || sk.squads.some((sq) => activeSquads.has(sq)),
+  );
+}
+
+function resolveSkillTargetDir(sk, mapping, skillsRoot) {
+  const overrides = mapping && mapping.skillTargetOverrides && typeof mapping.skillTargetOverrides === 'object'
+    ? mapping.skillTargetOverrides
+    : {};
+  const rawOverride = overrides[sk.name];
+  if (typeof rawOverride === 'string' && rawOverride.trim()) {
+    return { dir: expand(rawOverride.trim()), overridden: true };
+  }
+  return { dir: path.join(skillsRoot, sk.name), overridden: false };
+}
+
+export function collectPairs(manifest, mapping) {
   const pairs = [];
   const skillsRoot = expand(mapping.agentsSkillsRoot || '~/.agents/skills');
   const mirrorRoots = (mapping.mirrorTargets || []).map(expand);
+  const activeSquads = resolveActiveSquads(manifest, mapping);
+  const selectedSkills = resolveTargetSkills(manifest, mapping);
 
-  for (const sk of manifest.skills) {
+  for (const sk of selectedSkills) {
     const sdir = path.join(ROOT, sk.path);
+    const { dir: targetSkillDir, overridden } = resolveSkillTargetDir(sk, mapping, skillsRoot);
+    const resolvedPrimary = path.resolve(targetSkillDir);
+
     for (const src of walkFilesSorted(sdir)) {
       const rel = path.relative(sdir, src);
       const relPosix = rel.split(path.sep).join('/');
@@ -94,22 +182,26 @@ function collectPairs(manifest, mapping) {
       pairs.push({
         label: `skill:${sk.name}/${relPosix}`,
         repoPath: src,
-        livePath: path.join(skillsRoot, sk.name, rel),
+        livePath: path.join(targetSkillDir, rel),
         expectedBytes: data,
         isExec,
         unrenderFn: null,
       });
-      for (const mroot of mirrorRoots) {
-        const parentName = path.basename(path.dirname(mroot));
-        const baseName = path.basename(mroot);
-        pairs.push({
-          label: `mirror(${parentName}/${baseName}):${sk.name}/${relPosix}`,
-          repoPath: src,
-          livePath: path.join(mroot, sk.name, rel),
-          expectedBytes: data,
-          isExec,
-          unrenderFn: null,
-        });
+      if (!overridden) {
+        for (const mroot of mirrorRoots) {
+          const mirrorSkillDir = path.join(mroot, sk.name);
+          if (path.resolve(mirrorSkillDir) === resolvedPrimary) continue;
+          const parentName = path.basename(path.dirname(mroot));
+          const baseName = path.basename(mroot);
+          pairs.push({
+            label: `mirror(${parentName}/${baseName}):${sk.name}/${relPosix}`,
+            repoPath: src,
+            livePath: path.join(mirrorSkillDir, rel),
+            expectedBytes: data,
+            isExec,
+            unrenderFn: null,
+          });
+        }
       }
     }
   }
@@ -117,11 +209,15 @@ function collectPairs(manifest, mapping) {
   const botsRoot = expand(mapping.botsRoot || '~/.orca/bots');
   const roleMap = mapping.roles || {};
   for (const role of manifest.roles) {
+    if (activeSquads.size > 0 && role.squad && !activeSquads.has(role.squad)) {
+      continue;
+    }
     const slug = role.slug;
     const cfg = roleMap[slug];
-    if (!cfg || !cfg.dir) continue;
+    if (!hasNonEmptyDir(cfg)) continue;
+    const botDirName = cfg.dir.trim();
     const rdir = path.join(ROOT, role.path);
-    const bdir = path.join(botsRoot, cfg.dir);
+    const bdir = path.join(botsRoot, botDirName);
     const defaultName = role.defaultName;
 
     const soulSrc = path.join(rdir, 'SOUL.md');
@@ -130,7 +226,7 @@ function collectPairs(manifest, mapping) {
       'utf8',
     );
     pairs.push({
-      label: `role:${slug}/SOUL.md -> ${cfg.dir}/SOUL.md`,
+      label: `role:${slug}/SOUL.md -> ${botDirName}/SOUL.md`,
       repoPath: soulSrc,
       livePath: path.join(bdir, 'SOUL.md'),
       expectedBytes: soulRendered,
@@ -140,7 +236,7 @@ function collectPairs(manifest, mapping) {
 
     const epSrc = path.join(rdir, 'memory/engineering-principles.md');
     pairs.push({
-      label: `role:${slug}/engineering-principles.md -> ${cfg.dir}/memory/engineering-principles.md`,
+      label: `role:${slug}/engineering-principles.md -> ${botDirName}/memory/engineering-principles.md`,
       repoPath: epSrc,
       livePath: path.join(bdir, 'memory/engineering-principles.md'),
       expectedBytes: fs.readFileSync(epSrc),
@@ -156,16 +252,26 @@ function findLegacyScripts(manifest, mapping) {
   const found = [];
   const skillsRoot = expand(mapping.agentsSkillsRoot || '~/.agents/skills');
   const mirrorRoots = (mapping.mirrorTargets || []).map(expand);
-  const roots = [skillsRoot, ...mirrorRoots];
+  const selectedSkills = resolveTargetSkills(manifest, mapping);
 
-  for (const sk of manifest.skills) {
+  for (const sk of selectedSkills) {
     const sdir = path.join(ROOT, sk.path);
+    const { dir: targetSkillDir, overridden } = resolveSkillTargetDir(sk, mapping, skillsRoot);
+    const dirs = [targetSkillDir];
+    if (!overridden) {
+      for (const mroot of mirrorRoots) {
+        const mdir = path.join(mroot, sk.name);
+        if (path.resolve(mdir) !== path.resolve(targetSkillDir)) {
+          dirs.push(mdir);
+        }
+      }
+    }
     for (const src of walkFilesSorted(sdir)) {
       if (!src.endsWith('.mjs')) continue;
       const rel = path.relative(sdir, src);
       const legacyRel = `${rel.slice(0, -4)}.py`;
-      for (const root of roots) {
-        const legacyPath = path.join(root, sk.name, legacyRel);
+      for (const dir of dirs) {
+        const legacyPath = path.join(dir, legacyRel);
         try {
           fs.lstatSync(legacyPath);
           found.push({
@@ -191,11 +297,13 @@ function safeRealpath(target) {
 
 function checkSymlinks(manifest, mapping) {
   const skillsRoot = expand(mapping.agentsSkillsRoot || '~/.agents/skills');
+  const selectedSkills = resolveTargetSkills(manifest, mapping);
   const issues = [];
   for (const rawTarget of mapping.symlinkTargets || []) {
     const tdir = expand(rawTarget);
-    for (const sk of manifest.skills) {
-      const expectedDest = safeRealpath(path.join(skillsRoot, sk.name));
+    for (const sk of selectedSkills) {
+      const { dir: targetSkillDir } = resolveSkillTargetDir(sk, mapping, skillsRoot);
+      const expectedDest = safeRealpath(targetSkillDir);
       const link = path.join(tdir, sk.name);
       let ok = false;
       try {
