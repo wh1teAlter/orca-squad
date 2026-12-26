@@ -2,6 +2,32 @@
 
 All notable changes to `orca-squad` will be documented in this file.
 
+## [2.0.0] - 2026-12-26
+
+### Breaking Changes
+- **v2 Coordinator-side runtime verification paradigm**: Replaced v1's recipient turn-1 self-check and handoff config headers with **Coordinator-side `runtime_inspect.mjs preflight`** before dispatch, zero-probe clean dispatches, and Coordinator-side read-only `check` before high-risk/Cross Review/QA sign-off. Specialists no longer load `squad-orchestration` or run verification scripts on turn 1.
+- **Value-triaged autonomous convergence replaces fixed 1-round bugfix cap**: Abolished v1.3.1's hard 1-round pure-bugfix cap in favor of **L1/L2/L3 business & architectural root-cause triage** (L3 low-probability edge/non-business items are non-blocking observations by default), **root-cause-first refactoring** (fix flawed plans cleanly in a fresh session instead of stacking patches), and a **dynamic convergence circuit breaker** (hard-stop for Owner review after 2 non-converging rounds on the same root cause or >3 total fix rounds on the same batch).
+- **Multi-squad manifest `schemaVersion: 2`**: Upgraded `squad.manifest.json` from a single 6-Bot schema (`schemaVersion: 1`) to a multi-squad schema (`schemaVersion: 2`) with top-level `squads`, per-role `squad`, and per-skill `scope`/`squads`.
+- **`v1.3.x → v2.0.0` atomic upgrade requirement**: Because specialists no longer self-verify on turn 1, upgrading from `v1.3.x` to `v2.0.0` **must** update the Coordinator, all specialists in the squad, and `skills/squad-orchestration/` together in a single pass via `IMPORT.md` or `node scripts/sync.mjs apply` (do not half-upgrade).
+
+### Added
+- **Godot 4.x Game Dev Squad (6 Bots)** under `roles/`:
+  - `godot-producer` (Coordinator / 游戏制作人, default `好好先生`), `godot-game-designer`, `godot-engine-architect`, `godot-gameplay-engineer`, `godot-ui-techart-engineer`, and `godot-qa-engineer` (each with `SOUL.md`, `role.json`, and `memory/engineering-principles.md`).
+- **6 public Godot 4.x collaboration & role Skills** in flat top-level `skills/` (directly discoverable via `npx skills add wh1teAlter/orca-squad`):
+  - `godot-squad-protocol` (vertical slice M0–M2, serial Batch 0 contract lock, single-writer `.tscn`/`.tres`, L1–L4 gates, Owner Playtest Gate), `godot-game-design`, `godot-architecture`, `godot-gameplay`, `godot-ui-techart`, and `godot-qa`.
+- **`runtime_inspect.mjs preflight` & F1/F2/F3/O3 hardening**:
+  - New `preflight --target-bot <name> [--session <sid>]` and `preflight --target-worker` subcommands reading local `profile-state.db` (`orca-profile-index.json`), active `orca account list --json`, and top-level Codex `config.toml` `model_provider` to emit exact `HOT_RESUME`, `SEND_NEW`, `EXPLICIT_LAUNCH`, or `WORKER_START` dispatch arguments.
+  - Added fail-closed guards for active drifted/incomplete sessions (F1), hot-resume account/provider switching (F2), shared group-chat hot-resume rejection (F3), and double Antigravity effort suffix rejection (O3).
+  - Merged all `preflight` and F1/F2/F3/O3 offline regression tests into `tests/runtime_inspect.test.mjs` alongside all 13 existing `inspect`/`check` unit tests (cross-platform safe on macOS & `ubuntu-latest` Node 24).
+- **Multi-squad `scripts/sync.mjs` & decoupled zero-private-literal `scripts/check.mjs`**:
+  - `sync.mjs` unifies `resolveActiveSquads()` so `mapping.enabledSquads` filters **both** Skills and Roles consistently (explicitly rejecting empty `enabledSquads: []`), derives required Skills automatically from mapped roles, supports explicit `mapping.skills` and optional `skillTargetOverrides`, and preserves backward-compatible `diff`/`apply`/`export` with `TECH_SKILL_SLOT` round-tripping; added offline `tests/sync.test.mjs`.
+  - `check.mjs` decouples public structural gates from maintainer private wordlists (zero personal/org/employer literals anywhere in the public repo including `scripts/check.mjs` itself): enforces absolute home-path blocking, `~/` allowlist (`~/.orca/`, `~/.agents/`, `~/.claude/`, `~/.codex/`, `~/.config/`), case-insensitive generic email blocking (allowing only RFC 2606 & GitHub noreply domains), strict `roles/<slug>/` & top-level `roles/`/`skills/` manifest whitelists, per-squad single-Coordinator invariants, v2 specialist anti-regression (`!includes('完成本回合四项运行配置核验')`), Godot role skill references, non-nil UUID detection, optional external private banned terms via gitignored `local.mapping.json` (`bannedTerms`) or `ORCA_SQUAD_EXTRA_BANNED_TERMS`, and runs all `tests/*.test.mjs`.
+
+### Changed
+- Upgraded all 5 managed files in `skills/squad-orchestration/` (`SKILL.md`, `references/{runtime-check,roles-and-routing,gates-and-safety}.md`, `scripts/runtime_inspect.mjs`) to v2.
+- Updated all 6 engineering squad roles (`coordinator`, `product-manager`, `architect`, `frontend-engineer`, `backend-engineer`, `qa-engineer`) to v2 `SOUL.md` & `memory/engineering-principles.md` (with generic Linter/gate principle in `coordinator` and `squad: "engineering"` + calibrated `recommendedSkills` in `role.json`).
+- Updated `local.mapping.example.json`, `README.md`, and `IMPORT.md` for dual-squad selection, 12-Bot mappings, and `v2.0.0` `preflight` verification.
+
 ## [1.3.1] - 2026-12-25
 
 ### Changed

@@ -1,0 +1,9 @@
+{
+  "slug": "godot-ui-techart-engineer",
+  "squad": "godot",
+  "defaultName": "表现与界面工程师",
+  "aliases": ["UI & Tech Art Engineer", "Tech Artist"],
+  "kind": "specialist",
+  "purpose": "负责 Godot 4.x Control UI/HUD、多分辨率与焦点无障碍、GDShader、动画粒子打击感及占位优先的 2D/3D/音频资产管线。",
+  "recommendedSkills": ["godot-ui-techart"]
+}

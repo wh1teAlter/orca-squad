@@ -1,0 +1,9 @@
+{
+  "slug": "godot-engine-architect",
+  "squad": "godot",
+  "defaultName": "引擎架构师",
+  "aliases": ["Godot Engine Architect", "Engine Architect"],
+  "kind": "specialist",
+  "purpose": "负责 Godot 4.x 引擎选型、源码调研、场景树组合建模、Resource/EventBus/碰撞层/存档契约、性能预算及独立 Cross Review。",
+  "recommendedSkills": ["godot-architecture"]
+}

@@ -1,5 +1,6 @@
 {
   "slug": "coordinator",
+  "squad": "engineering",
   "defaultName": "带师兄",
   "aliases": ["Squad Lead", "主控协调员"],
   "kind": "coordinator",

@@ -2,7 +2,7 @@
  * Unit tests for multi-engine runtime_inspect.mjs (offline synthetic fixtures).
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +16,9 @@ import {
   Block,
   checkSession,
   inspectSession,
+  preflightDispatch,
+  readCodexConfigProvider,
+  resolveActiveProvider,
 } from '../skills/squad-orchestration/scripts/runtime_inspect.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -651,5 +654,608 @@ describe('runtime_inspect.mjs', () => {
       assert.equal(res.stdout, '');
       assert.match(res.stderr, /BLOCK: Only local macOS Orca is supported/);
     }
+  });
+});
+
+function makePreflightFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-squad-preflight-'));
+  const sessionDbPath = path.join(root, 'agent-session-domain.db');
+  const profileDir = path.join(root, 'profiles', 'local-default');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const profileDbPath = path.join(profileDir, 'profile-state.db');
+
+  fs.writeFileSync(
+    path.join(root, 'orca-profile-index.json'),
+    JSON.stringify({ schemaVersion: 1, activeProfileId: 'local-default' }),
+  );
+
+  const sdb = new DatabaseSync(sessionDbPath);
+  try {
+    sdb.exec('CREATE TABLE agent_session_records (session_id TEXT PRIMARY KEY, record_json TEXT)');
+  } finally {
+    sdb.close();
+  }
+
+  const pdb = new DatabaseSync(profileDbPath);
+  try {
+    pdb.exec('CREATE TABLE profile_state_documents (domain TEXT PRIMARY KEY, payload TEXT)');
+  } finally {
+    pdb.close();
+  }
+
+  function putSession(sid, rec) {
+    const db = new DatabaseSync(sessionDbPath);
+    try {
+      db.prepare('INSERT OR REPLACE INTO agent_session_records VALUES (?, ?)').run(sid, JSON.stringify(rec));
+    } finally {
+      db.close();
+    }
+  }
+
+  function putBots(bots) {
+    const db = new DatabaseSync(profileDbPath);
+    try {
+      db.prepare('INSERT OR REPLACE INTO profile_state_documents VALUES (?, ?)').run('bots', JSON.stringify(bots));
+    } finally {
+      db.close();
+    }
+  }
+
+  function makeAgySession({
+    sid = uid(),
+    model = 'gemini-4-neon',
+    effort = 'xhigh',
+    compoundOptions = false,
+    auth = 'agy-login',
+    cursorModel = null,
+    state = 'open',
+    at = Date.now(),
+    workspaceId = 'folder:bot-self',
+    host = 'local',
+  } = {}) {
+    const nativeId = uid();
+    const cursor = JSON.stringify({
+      v: 1,
+      auth,
+      model: cursorModel ?? `${model}-${effort}`,
+      mcp: [],
+    });
+    const options = compoundOptions ? { model: `${model}-${effort}` } : { model, effort };
+    putSession(sid, {
+      provider: 'antigravity',
+      location: { executionHostId: host, workspaceId, workspaceKind: 'folder' },
+      options,
+      launchedAccount: { accountId: 'auth:oauth-personal', route: 'unknown' },
+      providerHandleChain: [{ handle: { agent: 'antigravity', nativeId, resumeCursor: cursor } }],
+      lastTurn: { state, at },
+    });
+    return { sid, nativeId };
+  }
+
+  function writeCodexAccountConfig(accountId, tomlText) {
+    const dir = accountId
+      ? path.join(root, 'codex-accounts', accountId, 'home')
+      : path.join(root, 'default-codex-home');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'config.toml'), tomlText, 'utf8');
+    return dir;
+  }
+
+  function cleanup() {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  return {
+    root,
+    sessionDbPath,
+    profileDbPath,
+    putSession,
+    putBots,
+    makeAgySession,
+    writeCodexAccountConfig,
+    cleanup,
+  };
+}
+
+function defaultAccounts(codexAcctId = uid()) {
+  return {
+    antigravity: {
+      agyInstalled: true,
+      chatUsesAgy: true,
+      chatAgySignedOut: false,
+      activeAccountId: uid(),
+      currentAccount: { identityKnown: true },
+    },
+    codex: {
+      activeAccountId: codexAcctId,
+      activeAccountIdsByRuntime: { host: codexAcctId, wsl: {} },
+      systemDefault: { hasAuth: true },
+    },
+    claude: {
+      activeAccountId: null,
+      activeAccountIdsByRuntime: { host: null, wsl: {} },
+    },
+  };
+}
+
+describe('runtime_inspect preflight', () => {
+  it('returns SEND_NEW when bot defaults match expected config (accepts bot: prefix)', () => {
+    const fx = makePreflightFixture();
+    try {
+      const now = 1_800_000_000_000;
+      const self = fx.makeAgySession({ at: now });
+      const archFolderId = uid();
+      fx.putBots([
+        {
+          id: uid(),
+          name: '架构师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: archFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+      ]);
+      const accounts = defaultAccounts();
+      const res = preflightDispatch(
+        { targetBot: 'bot:架构师' },
+        {
+          platform: 'darwin',
+          dbPath: fx.sessionDbPath,
+          profileDbPath: fx.profileDbPath,
+          supportDir: fx.root,
+          now,
+          env: { ORCA_AGENT_SESSION_ID: self.sid, ANTIGRAVITY_CONVERSATION_ID: self.nativeId },
+          getAccountState: () => accounts,
+        },
+      );
+      assert.equal(res.status, 'READY');
+      assert.equal(res.action, 'SEND_NEW');
+      assert.deepEqual(res.dispatch.sendArgs, ['orchestration', 'send', '--to', 'bot:架构师', '--chat', 'new']);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('returns EXPLICIT_LAUNCH for lightweight effort downgrade, cross-engine bot, or missing bot.launch', () => {
+    const fx = makePreflightFixture();
+    try {
+      const now = 1_800_000_000_000;
+      const self = fx.makeAgySession({ at: now });
+      const archFolderId = uid();
+      const godotFolderId = uid();
+      const blankFolderId = uid();
+      fx.putBots([
+        {
+          id: uid(),
+          name: '架构师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: archFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+        {
+          id: uid(),
+          name: '好好先生',
+          agent: 'codex',
+          paused: false,
+          folderWorkspaceId: godotFolderId,
+          launch: { model: 'gpt-6.3-astra', options: { effort: 'xhigh' } },
+        },
+        {
+          id: uid(),
+          name: '新机器人',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: blankFolderId,
+        },
+      ]);
+      const accounts = defaultAccounts();
+      const baseOpts = {
+        platform: 'darwin',
+        dbPath: fx.sessionDbPath,
+        profileDbPath: fx.profileDbPath,
+        supportDir: fx.root,
+        now,
+        env: { ORCA_AGENT_SESSION_ID: self.sid, ANTIGRAVITY_CONVERSATION_ID: self.nativeId },
+        getAccountState: () => accounts,
+      };
+
+      // 1. Lightweight downgrade to high -> compound model, no --effort
+      const down = preflightDispatch({ targetBot: '架构师', effort: 'high' }, baseOpts);
+      assert.equal(down.action, 'EXPLICIT_LAUNCH');
+      assert.deepEqual(down.dispatch.launchArgs, [
+        'agent', 'launch',
+        '--agent', 'antigravity',
+        '--model', 'gemini-4-neon-high',
+        '--worktree', `folder:${archFolderId}`,
+        '--surface', 'chat', '--json',
+      ]);
+
+      // 2. Cross-engine target bot (Antigravity coordinator -> Codex-default bot)
+      const cross = preflightDispatch({ targetBot: '好好先生' }, baseOpts);
+      assert.equal(cross.action, 'EXPLICIT_LAUNCH');
+      assert.deepEqual(cross.dispatch.launchArgs, [
+        'agent', 'launch',
+        '--agent', 'antigravity',
+        '--model', 'gemini-4-neon-xhigh',
+        '--worktree', `folder:${godotFolderId}`,
+        '--surface', 'chat', '--json',
+      ]);
+
+      // 3. Missing bot.launch -> conservative EXPLICIT_LAUNCH
+      const blank = preflightDispatch({ targetBot: '新机器人' }, baseOpts);
+      assert.equal(blank.action, 'EXPLICIT_LAUNCH');
+      assert.equal(blank.target.defaultConfig.model, null);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('handles HOT_RESUME and safely falls back to new session on stale idle or stale resumeCursor drift', () => {
+    const fx = makePreflightFixture();
+    try {
+      const now = 1_800_000_000_000;
+      const self = fx.makeAgySession({ at: now });
+      const feFolderId = uid();
+      const feWorkspace = `folder:${feFolderId}`;
+      fx.putBots([
+        {
+          id: uid(),
+          name: '前端工程师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: feFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+      ]);
+      const accounts = defaultAccounts();
+      const baseOpts = {
+        platform: 'darwin',
+        dbPath: fx.sessionDbPath,
+        profileDbPath: fx.profileDbPath,
+        supportDir: fx.root,
+        now,
+        env: { ORCA_AGENT_SESSION_ID: self.sid, ANTIGRAVITY_CONVERSATION_ID: self.nativeId },
+        getAccountState: () => accounts,
+      };
+
+      // Hot resume eligible (idle 10m < 45m)
+      const fresh = fx.makeAgySession({ state: 'settled', at: now - 600_000, workspaceId: feWorkspace });
+      const resHot = preflightDispatch({ targetBot: '前端工程师', session: fresh.sid }, baseOpts);
+      assert.equal(resHot.action, 'HOT_RESUME');
+      assert.equal(resHot.activeProvider, 'agy-login');
+      assert.equal(resHot.session.idleSeconds, 600);
+      assert.deepEqual(resHot.dispatch.sendArgs, ['orchestration', 'send', '--to', 'bot:前端工程师', '--chat', fresh.sid]);
+
+      // Stale session (idle 50m >= 45m) -> falls back to SEND_NEW
+      const stale = fx.makeAgySession({ state: 'settled', at: now - 3_000_000, workspaceId: feWorkspace });
+      const resStale = preflightDispatch({ targetBot: '前端工程师', session: stale.sid }, baseOpts);
+      assert.equal(resStale.action, 'SEND_NEW');
+      assert.equal(resStale.resumeDecision.eligible, false);
+      assert.match(resStale.resumeDecision.reason, /Idle 3000s >= 2700s/);
+
+      // Drift reproduction: options=xhigh but stale resumeCursor=gemini-4-neon-high -> rejected & opens new
+      const drifted = fx.makeAgySession({
+        state: 'settled',
+        at: now - 300_000,
+        workspaceId: feWorkspace,
+        model: 'gemini-4-neon',
+        effort: 'xhigh',
+        cursorModel: 'gemini-4-neon-high',
+      });
+      const resDrift = preflightDispatch({ targetBot: '前端工程师', session: drifted.sid }, baseOpts);
+      assert.equal(resDrift.action, 'SEND_NEW');
+      assert.equal(resDrift.resumeDecision.eligible, false);
+      assert.match(resDrift.resumeDecision.reason, /cursor model/);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('blocks active candidate sessions, cross-workspace sessions, paused bots, non-macOS, and provider mismatches', () => {
+    const fx = makePreflightFixture();
+    try {
+      const now = 1_800_000_000_000;
+      const self = fx.makeAgySession({ at: now });
+      const feFolderId = uid();
+      const otherFolderId = uid();
+      fx.putBots([
+        {
+          id: uid(),
+          name: '前端工程师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: feFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+        {
+          id: uid(),
+          name: '暂停Bot',
+          agent: 'antigravity',
+          paused: true,
+          folderWorkspaceId: uid(),
+        },
+      ]);
+      const accounts = defaultAccounts();
+      const baseOpts = {
+        platform: 'darwin',
+        dbPath: fx.sessionDbPath,
+        profileDbPath: fx.profileDbPath,
+        supportDir: fx.root,
+        now,
+        env: { ORCA_AGENT_SESSION_ID: self.sid, ANTIGRAVITY_CONVERSATION_ID: self.nativeId },
+        getAccountState: () => accounts,
+      };
+
+      // Active candidate -> BLOCK (no duplicate dispatch)
+      const busy = fx.makeAgySession({ state: 'open', at: now, workspaceId: `folder:${feFolderId}` });
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', session: busy.sid }, baseOpts),
+        (err) => err instanceof Block && /currently active/.test(err.message),
+      );
+
+      // Candidate belonging to another bot workspace -> BLOCK
+      const wrongWs = fx.makeAgySession({ state: 'settled', at: now - 60_000, workspaceId: `folder:${otherFolderId}` });
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', session: wrongWs.sid }, baseOpts),
+        (err) => err instanceof Block && /different workspace/.test(err.message),
+      );
+
+      // Paused bot -> BLOCK
+      assert.throws(
+        () => preflightDispatch({ targetBot: '暂停Bot' }, baseOpts),
+        (err) => err instanceof Block && /paused/.test(err.message),
+      );
+
+      // Cross-engine override without explicit model/provider -> BLOCK
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', agent: 'codex' }, baseOpts),
+        (err) => err instanceof Block && /Cross-engine preflight requires explicit/.test(err.message),
+      );
+
+      // Antigravity signed out -> BLOCK
+      const signedOut = defaultAccounts();
+      signedOut.antigravity.chatAgySignedOut = true;
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师' }, { ...baseOpts, getAccountState: () => signedOut }),
+        (err) => err instanceof Block && /signed out/.test(err.message),
+      );
+
+      // Non-macOS platform -> BLOCK
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师' }, { ...baseOpts, platform: 'linux' }),
+        (err) => err instanceof Block && /macOS/.test(err.message),
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('verifies Codex config.toml top-level model_provider & Worker launch args across engines', () => {
+    const fx = makePreflightFixture();
+    try {
+      const codexAcctId = uid();
+      // Top-level omits model_provider, [model_providers.custom-gw] section must NOT be misread as top-level
+      fx.writeCodexAccountConfig(
+        codexAcctId,
+        [
+          'model = "codex/gpt-6.3-astra"',
+          '[model_providers.custom-gw]',
+          'model_provider = "wrong_nested"',
+          'base_url = "http://127.0.0.1:3425/v1"',
+        ].join('\n'),
+      );
+      const accounts = defaultAccounts(codexAcctId);
+      assert.equal(resolveActiveProvider('codex', accounts, { supportDir: fx.root }), 'openai');
+
+      const workerCodex = preflightDispatch(
+        {
+          targetWorker: true,
+          agent: 'codex',
+          provider: 'openai',
+          model: 'gpt-6.3-astra',
+          effort: 'high',
+        },
+        { platform: 'darwin', dbPath: fx.sessionDbPath, supportDir: fx.root, env: {}, getAccountState: () => accounts },
+      );
+      assert.equal(workerCodex.action, 'WORKER_START');
+      assert.deepEqual(workerCodex.dispatch.workerStartArgs, [
+        'orchestration', 'worker-start', '--agent', 'codex', '--model', 'gpt-6.3-astra', '--effort', 'high',
+      ]);
+
+      // Top-level explicit model_provider = "custom-gw"
+      const codexHome2 = fx.writeCodexAccountConfig(
+        codexAcctId,
+        'model_provider = "custom-gw" # inline comment\n[model_providers.custom-gw]\nbase_url = "http://127.0.0.1:3425/v1"\n',
+      );
+      assert.equal(readCodexConfigProvider(codexHome2), 'custom-gw');
+
+      // Mismatch expected openai vs actual custom-gw -> BLOCK
+      assert.throws(
+        () => preflightDispatch(
+          { targetWorker: true, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+          { platform: 'darwin', dbPath: fx.sessionDbPath, supportDir: fx.root, env: {}, getAccountState: () => accounts },
+        ),
+        (err) => err instanceof Block && /provider mismatch/.test(err.message),
+      );
+
+      // Antigravity worker -> compound model, no --effort
+      const workerAgy = preflightDispatch(
+        { targetWorker: true, agent: 'antigravity', provider: 'agy-login', model: 'gemini-4-neon', effort: 'xhigh' },
+        { platform: 'darwin', dbPath: fx.sessionDbPath, supportDir: fx.root, env: {}, getAccountState: () => accounts },
+      );
+      assert.deepEqual(workerAgy.dispatch.workerStartArgs, [
+        'orchestration', 'worker-start', '--agent', 'antigravity', '--model', 'gemini-4-neon-xhigh',
+      ]);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('F1/F2/F3/O3 regressions: active fail-closed, hot-resume account/provider guard, group session block, no double effort suffix', () => {
+    const fx = makePreflightFixture();
+    try {
+      const now = 1_800_000_000_000;
+      const self = fx.makeAgySession({ at: now });
+      const feFolderId = uid();
+      const feWorkspace = `folder:${feFolderId}`;
+      const codexBotFolderId = uid();
+      const codexBotWorkspace = `folder:${codexBotFolderId}`;
+      const codexAcctA = uid();
+      const codexAcctB = uid();
+      const codexHomeA = fx.writeCodexAccountConfig(codexAcctA, 'model = "gpt-6.3-astra"\n');
+      fx.writeCodexAccountConfig(codexAcctB, 'model = "gpt-6.3-astra"\n');
+
+      fx.putBots([
+        {
+          id: uid(),
+          name: '前端工程师',
+          agent: 'antigravity',
+          paused: false,
+          folderWorkspaceId: feFolderId,
+          launch: { model: 'gemini-4-neon', options: { effort: 'xhigh' } },
+        },
+        {
+          id: uid(),
+          name: '好好先生',
+          agent: 'codex',
+          paused: false,
+          folderWorkspaceId: codexBotFolderId,
+          launch: { model: 'gpt-6.3-astra', options: { effort: 'xhigh' } },
+        },
+      ]);
+
+      const accounts = defaultAccounts(codexAcctA);
+      const baseOpts = {
+        platform: 'darwin',
+        dbPath: fx.sessionDbPath,
+        profileDbPath: fx.profileDbPath,
+        supportDir: fx.root,
+        now,
+        env: { ORCA_AGENT_SESSION_ID: self.sid, ANTIGRAVITY_CONVERSATION_ID: self.nativeId },
+        getAccountState: () => accounts,
+      };
+
+      // F1a: Active session with drifted resumeCursor must BLOCK (not fail open to SEND_NEW)
+      const activeDrifted = fx.makeAgySession({
+        state: 'open',
+        at: now - 5_000,
+        workspaceId: feWorkspace,
+        model: 'gemini-4-neon',
+        effort: 'xhigh',
+        cursorModel: 'gemini-4-neon-high',
+      });
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', session: activeDrifted.sid }, baseOpts),
+        (err) => err instanceof Block && /currently active/.test(err.message),
+      );
+
+      // F1b: Active newly-started session missing providerHandleChain must BLOCK (not fail open)
+      const activeIncompleteSid = uid();
+      fx.putSession(activeIncompleteSid, {
+        provider: 'antigravity',
+        location: { executionHostId: 'local', workspaceId: feWorkspace, workspaceKind: 'folder' },
+        options: { model: 'gemini-4-neon', effort: 'xhigh' },
+        providerHandleChain: [],
+        lastTurn: { state: 'open', at: now - 1_000 },
+      });
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', session: activeIncompleteSid }, baseOpts),
+        (err) => err instanceof Block && /currently active/.test(err.message),
+      );
+
+      // F2a: Antigravity signed out must BLOCK even when valid 45m candidate session exists
+      const freshAgy = fx.makeAgySession({ state: 'settled', at: now - 60_000, workspaceId: feWorkspace });
+      const signedOut = defaultAccounts(codexAcctA);
+      signedOut.antigravity.chatAgySignedOut = true;
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', session: freshAgy.sid }, { ...baseOpts, getAccountState: () => signedOut }),
+        (err) => err instanceof Block && /signed out/.test(err.message),
+      );
+
+      // F2b: Codex hot-resume with active account home matching -> HOT_RESUME with activeProvider
+      const codexTurnThread = uid();
+      const codexTurnId = uid();
+      const codexSuffix = `2026/12/26/rollout-hot-${codexTurnThread}.jsonl`;
+      const codexRollout = path.join(codexHomeA, 'sessions', codexSuffix);
+      fs.mkdirSync(path.dirname(codexRollout), { recursive: true });
+      fs.writeFileSync(
+        codexRollout,
+        `${[
+          JSON.stringify({ type: 'session_meta', payload: { id: codexTurnThread, source: 'cli', model_provider: 'openai' } }),
+          JSON.stringify({ type: 'event_msg', payload: { type: 'task_started', turn_id: codexTurnId } }),
+          JSON.stringify({ type: 'turn_context', payload: { turn_id: codexTurnId, model: 'gpt-6.3-astra', effort: 'xhigh' } }),
+          JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: codexTurnId } }),
+        ].join('\n')}\n`,
+        'utf8',
+      );
+      const codexCandSid = uid();
+      fx.putSession(codexCandSid, {
+        provider: 'codex',
+        location: { executionHostId: 'local', workspaceId: codexBotWorkspace, workspaceKind: 'folder' },
+        accountHome: { path: codexHomeA },
+        options: { model: 'gpt-6.3-astra', effort: 'xhigh' },
+        providerHandleChain: [{ handle: { provider: 'codex', threadId: codexTurnThread }, codexRolloutSuffix: codexSuffix }],
+        lastTurn: { state: 'settled', at: now - 120_000 },
+      });
+      const codexOpts = {
+        ...baseOpts,
+        env: {},
+      };
+      const hotCodex = preflightDispatch(
+        { targetBot: '好好先生', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+        codexOpts,
+      );
+      assert.equal(hotCodex.action, 'HOT_RESUME');
+      assert.equal(hotCodex.activeProvider, 'openai');
+
+      // F2c: Active Codex account switched to acctB -> candidate from acctA must NOT hot-resume, falls back to SEND_NEW
+      const switchedAcct = defaultAccounts(codexAcctB);
+      const switchedRes = preflightDispatch(
+        { targetBot: '好好先生', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+        { ...codexOpts, getAccountState: () => switchedAcct },
+      );
+      assert.equal(switchedRes.action, 'SEND_NEW');
+      assert.equal(switchedRes.resumeDecision.eligible, false);
+      assert.match(switchedRes.resumeDecision.reason, /different account home/);
+
+      // F2d: Active Codex config.toml top-level model_provider switched to custom-gw -> BLOCK even on hot-resume
+      fx.writeCodexAccountConfig(codexAcctA, 'model_provider = "custom-gw"\n');
+      assert.throws(
+        () => preflightDispatch(
+          { targetBot: '好好先生', session: codexCandSid, agent: 'codex', provider: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' },
+          codexOpts,
+        ),
+        (err) => err instanceof Block && /provider mismatch/.test(err.message),
+      );
+
+      // F3: Shared group chat session cannot be passed as preflight --session
+      const groupSid = `bot-group-member-${uid()}`;
+      fx.makeAgySession({ sid: groupSid, state: 'settled', at: now - 60_000, workspaceId: feWorkspace });
+      assert.throws(
+        () => preflightDispatch({ targetBot: '前端工程师', session: groupSid }, baseOpts),
+        (err) => err instanceof Block && /group chat session/.test(err.message),
+      );
+
+      // O3: Antigravity explicit --model already ending with -<effort> must BLOCK to avoid double suffix
+      assert.throws(
+        () => preflightDispatch(
+          { targetWorker: true, agent: 'antigravity', provider: 'agy-login', model: 'gemini-4-neon-xhigh', effort: 'xhigh' },
+          baseOpts,
+        ),
+        (err) => err instanceof Block && /base model ID without -xhigh suffix/.test(err.message),
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('CLI handles --help and invalid target flag combinations cleanly', () => {
+    const helpOut = execFileSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
+    assert.match(helpOut, /preflight --target-bot/);
+    assert.throws(
+      () => execFileSync(process.execPath, [SCRIPT, 'preflight'], { encoding: 'utf8', stdio: 'pipe' }),
+      (err) => err.status === 2,
+    );
   });
 });

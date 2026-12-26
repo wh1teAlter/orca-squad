@@ -1,9 +1,11 @@
 {
+  "_squadSelectionHint": "按需只保留要启用的小队角色，或添加 enabledSquads（如 [\"engineering\"]）同时过滤 Skills 与 Roles；sync.mjs 也支持可选 skills 显式数组与 skillTargetOverrides 路径覆写，check.mjs 支持在本机忽略的 local.mapping.json 中可选配置 bannedTerms 数组做额外私有词校验。",
   "botsRoot": "~/.orca/bots",
   "agentsSkillsRoot": "~/.agents/skills",
   "symlinkTargets": [
     "~/.claude/skills"
   ],
+  "skillTargetOverrides": {},
   "roles": {
     "coordinator": {
       "dir": "bot",
@@ -33,6 +35,30 @@
       "dir": "bot-6",
       "name": "测试工程师",
       "techSkill": ""
+    },
+    "godot-producer": {
+      "dir": "bot-7",
+      "name": "好好先生"
+    },
+    "godot-game-designer": {
+      "dir": "bot-8",
+      "name": "游戏策划"
+    },
+    "godot-engine-architect": {
+      "dir": "bot-9",
+      "name": "引擎架构师"
+    },
+    "godot-gameplay-engineer": {
+      "dir": "bot-10",
+      "name": "玩法系统工程师"
+    },
+    "godot-ui-techart-engineer": {
+      "dir": "bot-11",
+      "name": "表现与界面工程师"
+    },
+    "godot-qa-engineer": {
+      "dir": "bot-12",
+      "name": "游戏测试工程师"
     }
   }
 }
